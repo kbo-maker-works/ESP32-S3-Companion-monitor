@@ -1,6 +1,9 @@
 // AI app: how much of the Claude plan is used (5-hour and 7-day windows, with
 // their reset countdowns), the Claude mascot, and the open Claude Code
-// sessions with their state. (No context meter: with several sessions open,
+// sessions with their state. Two views, switched with the chip on the sessions'
+// header and kept in NVS: list (the meters and the mascot beside the sessions'
+// rows) and crew (the meters side by side on top, a mascot per session under
+// them, each with its name, its state for a face and a hat of its own). (No context meter: with several sessions open,
 // one session's context says little.) The data comes from the PC companion's
 // "claude" object (pc_metrics.h, ClaudeUsage / ClaudeSession); see
 // pc-agent/touchdeck_agent.py.
@@ -8,6 +11,7 @@
 #include "ui/deck_ui_int.h"
 #include "services/pc_metrics.h"
 #include "services/claude_fmt.h"
+#include <Preferences.h>
 
 namespace app {
 namespace {
@@ -33,6 +37,22 @@ struct SessionRow {
 SessionRow s_rows[CLAUDE_MAX_SESSIONS];
 lv_obj_t *s_sessCount = nullptr, *s_sessNone = nullptr;
 constexpr uint32_t C_WORKING = 0x60A5FA;
+
+// The view: list or crew (NVS "companion-cfg" / "ia_view").
+enum View : uint8_t { V_LIST = 0, V_CREW = 1 };
+uint8_t s_view = V_LIST;
+lv_obj_t* s_body = nullptr;
+int s_bw = 0, s_bh = 0;
+
+// Crew view: a mascot per session, in a grid of up to 3 x 2.
+struct CrewCell {
+  lv_obj_t* box;
+  void* st;
+};
+CrewCell s_crew[CLAUDE_MAX_SESSIONS];
+int s_crewN = -1;            // cells built (-1: none yet)
+uint32_t s_crewSig = 0;      // the sessions' names they show
+lv_obj_t* s_grid = nullptr;
 
 // The mascot widget (widget.cpp), hosted in a box under the bars.
 const widget::Def* s_mDef = nullptr;
@@ -124,14 +144,37 @@ lv_obj_t* plain(lv_obj_t* parent) {
 
 void dotOpa(void* o, int32_t v) { lv_obj_set_style_bg_opa((lv_obj_t*)o, (lv_opa_t)v, 0); }
 
+void rebuild(void*);
+
+void onView(lv_event_t*) {
+  s_view = s_view == V_LIST ? V_CREW : V_LIST;
+  Preferences p;
+  if (p.begin("companion-cfg", false)) {
+    p.putUChar("ia_view", s_view);
+    p.end();
+  }
+  lv_async_call(rebuild, nullptr);  // not from inside the chip's own event
+}
+
+// "SESSIONS 3" on the left, the chip that switches the view on the right.
+void sessionsHead(lv_obj_t* head, const char* other) {
+  lv_obj_t* t = label(head, &deck_font_14, C_DIM, "SESSIONS");
+  lv_obj_align(t, LV_ALIGN_LEFT_MID, 0, 0);
+  s_sessCount = label(head, &deck_font_14, C_TEXT, "");
+  lv_obj_align_to(s_sessCount, t, LV_ALIGN_OUT_RIGHT_MID, 8, 0);
+  lv_obj_t* chip = qpButton(head, 0, 0, 58, other, false);
+  lv_obj_set_height(chip, 24);
+  lv_obj_set_style_text_font(lv_obj_get_child(chip, 0), &deck_font_12, 0);
+  lv_obj_align(chip, LV_ALIGN_RIGHT_MID, 0, 0);
+  lv_obj_add_event_cb(chip, onView, LV_EVENT_CLICKED, nullptr);
+}
+
 void buildSessions(lv_obj_t* panel) {
   lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(panel, 7, 0);
   lv_obj_t* head = plain(panel);
   lv_obj_set_size(head, LV_PCT(100), LV_SIZE_CONTENT);
-  lv_obj_align(label(head, &deck_font_14, C_DIM, "SESSIONS"), LV_ALIGN_LEFT_MID, 0, 0);
-  s_sessCount = label(head, &deck_font_14, C_DIM, "");
-  lv_obj_align(s_sessCount, LV_ALIGN_RIGHT_MID, 0, 0);
+  sessionsHead(head, "CREW");
   s_sessNone = label(panel, &deck_font_14, C_DIM, "No open sessions");
 
   for (SessionRow& r : s_rows) {
@@ -228,6 +271,103 @@ void refreshSessions(bool have) {
   }
 }
 
+// --- Crew view ---------------------------------------------------------------------
+void crewTap(lv_event_t* e) {
+  const int i = (int)(intptr_t)lv_event_get_user_data(e);
+  if (!s_mDef || !s_mDef->tap || i >= s_crewN || !s_crew[i].st) return;
+  hapticTap();
+  audioClick();
+  s_mDef->tap(s_crew[i].st);
+}
+
+void crewClear() {
+  for (int i = 0; i < s_crewN; i++)
+    if (s_mDef && s_crew[i].st) s_mDef->destroy(s_crew[i].st);
+  if (s_crewN >= 0 && s_grid) lv_obj_clean(s_grid);
+  s_crewN = -1;
+  memset(s_crew, 0, sizeof(s_crew));
+}
+
+// The grid again when the sessions change: up to 3 a row, two rows; none open,
+// the usual mascot alone.
+void refreshCrew(bool have) {
+  const ClaudeLive& c = pcClaude();
+  const int n = have ? c.sessionCount : 0;
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%d", n);
+  setText(s_sessCount, n ? buf : "");
+  uint32_t sig = 2166136261u + n;
+  for (int i = 0; i < n; i++)
+    for (const char* q = c.sessions[i].name; *q; q++) sig = (sig ^ (uint8_t)*q) * 16777619u;
+  if (s_crewN >= 0 && sig == s_crewSig) return;
+  crewClear();
+  s_crewSig = sig;
+  if (!s_mDef || !s_grid) return;
+  lv_obj_update_layout(s_grid);
+  const int gw = lv_obj_get_content_width(s_grid), gh = lv_obj_get_content_height(s_grid);
+  const int cells = std::max(n, 1), cols = std::min(cells, 3), rows = cells > 3 ? 2 : 1, gap = 8;
+  const int cw = (gw - (cols - 1) * gap) / cols, ch = (gh - (rows - 1) * gap) / rows;
+  for (int i = 0; i < cells; i++) {
+    lv_obj_t* cell = plain(s_grid);
+    lv_obj_set_pos(cell, (i % cols) * (cw + gap), (i / cols) * (ch + gap));
+    lv_obj_set_size(cell, cw, ch);
+    lv_obj_set_flex_flow(cell, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(cell, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(cell, 1, 0);
+    lv_obj_add_flag(cell, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(cell, crewTap, LV_EVENT_SHORT_CLICKED, (void*)(intptr_t)i);
+    s_crew[i].box = cell;
+    s_crew[i].st = n ? widget::mascotForSession(cell, c.sessions[i].name) : s_mDef->create(cell, "detalle", "");
+    if (s_crew[i].st) {
+      s_mDef->resize(s_crew[i].st, cw, ch);
+      s_mDef->update(s_crew[i].st);
+    }
+  }
+  s_crewN = cells;
+}
+
+void buildCrew(lv_obj_t* body, int w, int h) {
+  const bool wide = w > h;
+  lv_obj_t* root = plain(body);
+  lv_obj_set_size(root, w, h);
+  lv_obj_set_style_pad_hor(root, 14, 0);
+  lv_obj_set_style_pad_ver(root, 8, 0);
+  lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(root, 8, 0);
+  // The two meters side by side (one over the other when tall)
+  lv_obj_t* top = plain(root);
+  lv_obj_set_size(top, LV_PCT(100), LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(top, wide ? LV_FLEX_FLOW_ROW : LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_column(top, 18, 0);
+  lv_obj_set_style_pad_row(top, 6, 0);
+  lv_obj_t* half[2];
+  for (lv_obj_t*& hb : half) {
+    hb = plain(top);
+    if (wide) {
+      lv_obj_set_size(hb, 1, LV_SIZE_CONTENT);
+      lv_obj_set_flex_grow(hb, 1);
+    } else {
+      lv_obj_set_size(hb, LV_PCT(100), LV_SIZE_CONTENT);
+    }
+  }
+  s_m5 = meter(half[0], "SESSION · 5 HOURS");
+  s_m7 = meter(half[1], "WEEK · 7 DAYS");
+  // Sessions' header, the account in the middle
+  lv_obj_t* head = plain(root);
+  lv_obj_set_size(head, LV_PCT(100), 24);
+  sessionsHead(head, "LIST");
+  s_acct = label(head, &deck_font_12, C_DIM, "");
+  lv_label_set_long_mode(s_acct, LV_LABEL_LONG_MODE_DOTS);
+  lv_obj_set_size(s_acct, w / 2 - 40, lineH(&deck_font_12));
+  lv_obj_set_style_text_align(s_acct, LV_TEXT_ALIGN_RIGHT, 0);
+  lv_obj_align(s_acct, LV_ALIGN_RIGHT_MID, -66, 0);
+  // The crew
+  s_grid = plain(root);
+  lv_obj_set_width(s_grid, LV_PCT(100));
+  lv_obj_set_flex_grow(s_grid, 1);
+  s_crewN = -1;
+}
+
 void refresh() {
   const ClaudeUsage& u = pcClaude().usage;
   const bool have = u.rxMs && pcClaudeOnline();
@@ -247,12 +387,13 @@ void refresh() {
   resetText(buf, sizeof(buf), have && u.q7 >= 0 ? u.q7r : 0);
   lv_label_set_text(s_m7.sub, buf);
 
-  refreshSessions(have);
+  if (s_view == V_CREW) refreshCrew(have);
+  else refreshSessions(have);
 }
 
-// Landscape: the meters on the left, the sessions on the right. Portrait:
-// the meters on top, the sessions under them.
-void open(lv_obj_t* body, int w, int h) {
+// List view. Landscape: the meters on the left, the sessions on the right.
+// Portrait: the meters on top, the sessions under them.
+void buildList(lv_obj_t* body, int w, int h) {
   const bool wide = w > h;
   lv_obj_t* root = plain(body);
   lv_obj_set_size(root, w, h);
@@ -285,7 +426,6 @@ void open(lv_obj_t* body, int w, int h) {
   lv_obj_set_flex_align(s_mBox, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_row(s_mBox, 2, 0);
   lv_obj_add_flag(s_mBox, LV_OBJ_FLAG_CLICKABLE);
-  s_mDef = widget::find("mascota");
   s_mState = s_mDef ? s_mDef->create(s_mBox, "detalle", "") : nullptr;  // with what the agent is doing
   lv_obj_add_event_cb(s_mBox, mascotSize, LV_EVENT_SIZE_CHANGED, nullptr);
   lv_obj_add_event_cb(s_mBox, mascotTap, LV_EVENT_SHORT_CLICKED, nullptr);
@@ -295,6 +435,20 @@ void open(lv_obj_t* body, int w, int h) {
   else lv_obj_set_width(panel, LV_PCT(100));
   lv_obj_set_flex_grow(panel, 1);
   buildSessions(panel);
+}
+
+void open(lv_obj_t* body, int w, int h) {
+  s_body = body;
+  s_bw = w;
+  s_bh = h;
+  Preferences p;
+  if (p.begin("companion-cfg", true)) {
+    s_view = p.getUChar("ia_view", V_LIST) == V_CREW ? V_CREW : V_LIST;
+    p.end();
+  }
+  s_mDef = widget::find("mascota");
+  if (s_view == V_CREW) buildCrew(body, w, h);
+  else buildList(body, w, h);
 
   // Over everything while the companion sends nothing.
   s_empty = lv_obj_create(body);
@@ -309,15 +463,29 @@ void open(lv_obj_t* body, int w, int h) {
 
   s_shownVer = pcVersion();
   s_tickAt = millis();
+  lv_obj_update_layout(body);
   refresh();
-  lv_obj_update_layout(root);
   mascotSize(nullptr);
+}
+
+void close();
+
+// The other view: everything built again in the same body.
+void rebuild(void*) {
+  if (!s_body) return;
+  lv_obj_t* body = s_body;
+  const int w = s_bw, h = s_bh;
+  close();
+  lv_obj_clean(body);
+  open(body, w, h);
 }
 
 // The mascot every loop (it paces itself); the rest on new data, or once a
 // second for the countdowns and the offline check.
 void tick() {
   if (s_mDef && s_mState) s_mDef->update(s_mState);
+  for (int i = 0; i < s_crewN; i++)
+    if (s_mDef && s_crew[i].st) s_mDef->update(s_crew[i].st);
   const uint32_t ver = pcVersion();
   if (ver == s_shownVer && millis() - s_tickAt < 1000) return;
   s_shownVer = ver;
@@ -328,6 +496,12 @@ void tick() {
 void close() {
   if (s_mDef && s_mState) s_mDef->destroy(s_mState);  // its objects go with the card
   s_mState = nullptr;
+  for (int i = 0; i < s_crewN; i++)
+    if (s_mDef && s_crew[i].st) s_mDef->destroy(s_crew[i].st);
+  s_crewN = -1;
+  memset(s_crew, 0, sizeof(s_crew));
+  s_grid = nullptr;
+  s_body = nullptr;
   s_mBox = nullptr;
   s_empty = s_sessCount = s_sessNone = nullptr;  // the card deletes the objects (and the pulses)
   s_acct = nullptr;
@@ -337,5 +511,11 @@ void close() {
 }  // namespace
 
 const Def kIa = {"ia", "AI", "mdi:robot-outline", true, open, tick, close, true};
+
+bool iaTestView(bool crew) {
+  if (!s_body) return false;
+  if ((s_view == V_CREW) != crew) onView(nullptr);
+  return true;
+}
 
 }  // namespace app

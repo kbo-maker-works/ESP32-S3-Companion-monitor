@@ -23,12 +23,6 @@ lv_obj_t* label(lv_obj_t* parent, const lv_font_t* font, uint32_t color, const c
   return l;
 }
 
-// --- Placeholder: apps not written yet ----------------------------------------------
-void openSoon(lv_obj_t* body, int, int) {
-  lv_obj_t* l = label(body, &deck_font_20, C_DIM, "Coming soon");
-  lv_obj_center(l);
-}
-
 // --- Ajustes: how to reach the portal, and the device at a glance -------------------
 struct InfoRow {
   lv_obj_t *name, *value;
@@ -173,15 +167,12 @@ void tickInfo() {
 void closeInfo() { s_qr = nullptr; }
 
 // kIa lives in app_ia.cpp, kWork in app_work.cpp, kBench in app_bench.cpp.
-const Def kSistema = {"sistema", "System", "mdi:chip", false, openSoon, nullptr, nullptr};
-const Def kRed = {"red", "Network", "mdi:lan", false, openSoon, nullptr, nullptr};
-const Def kAudio = {"audio", "Audio", "mdi:speaker", false, openSoon, nullptr, nullptr};
 const Def kAjustes = {"ajustes", "Settings", "mdi:cog-outline", true, openInfo, tickInfo, closeInfo, true};
 
 // --- Registry ------------------------------------------------------------------
 // Order = order in the portal's app list. Apps in their own file (app_radar.cpp)
 // export their Def through a header.
-const Def* const kApps[] = {&kIa, &kWork, &kStocks, &kBench, &kSistema, &kRed, &kRadar, &kAudio, &kAjustes};
+const Def* const kApps[] = {&kIa, &kWork, &kStocks, &kBench, &kRadar, &kAjustes};
 constexpr size_t kAppCount = sizeof(kApps) / sizeof(kApps[0]);
 
 }  // namespace

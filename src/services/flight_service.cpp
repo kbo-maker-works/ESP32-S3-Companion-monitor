@@ -2,6 +2,7 @@
 #include "services/flight_service.h"
 #include "core/companion_settings.h"
 #include "core/psram_json.h"
+#include "services/pc_metrics.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -13,7 +14,7 @@ namespace flights {
 namespace {
 
 constexpr size_t BODY_MAX = 512 * 1024;  // response body cap (100 km is ~35 KB)
-constexpr int SCAN = 400;                // planes read from one response, before the ALL nearest
+constexpr int SCAN = 600;                // planes read from one response (RIM_FACTOR x the radius)
 
 // Military callsign prefixes (variable length). Add here.
 const char* const MIL_PREFIX[] = {
@@ -75,13 +76,17 @@ struct PsramSink : public Stream {
   }
 };
 
-// What the task keeps: every plane in the radius (up to ALL), classified.
+// What the task keeps: every plane in the radius (up to ALL), classified, and
+// the RIM nearest past it.
 struct Store {
   Plane planes[ALL];
   int count = 0;
+  Plane rim[RIM];
+  int rimCount = 0;
   State state = State::Idle;
   uint32_t seq = 0, at = 0;
   int httpCode = 0;
+  bool viaPc = false;
 };
 
 TaskHandle_t s_task = nullptr;
@@ -91,6 +96,45 @@ volatile bool s_active = false;
 volatile uint32_t s_due = 0;
 uint8_t s_holders = 0;           // Holder bits (loop task only)
 uint32_t s_lastStartMs = 0;      // when a fetch was last started
+volatile uint32_t s_pcAt = 0;    // millis() of the PC agent's last push for this place, 0 = none
+// The PC agent's request (loop task only)
+volatile uint32_t s_askAt = 0;   // last sent, 0 = not yet (the task reads it)
+uint32_t s_askOffUntil = 0;      // it refused: not before this
+char s_asked[48] = "";           // the command last sent
+constexpr uint32_t ASK_OFF_MS = 5 * 60 * 1000;
+constexpr uint32_t ASK_GRACE_MS = 6000;  // after asking, the deck waits this long for a push
+
+bool pcFresh(uint32_t now) { return s_pcAt && now - s_pcAt < PC_FRESH_MS; }
+
+// Planes in the radius (sorted, up to ALL) and past it (up to RIM) from the
+// SCAN read, into the store.
+void publish(Plane* tmp, int n, float km, bool viaPc, int code) {
+  std::sort(tmp, tmp + n, [](const Plane& a, const Plane& b) { return a.distKm < b.distKm; });
+  int in = 0;
+  while (in < n && tmp[in].distKm <= km) in++;
+  xSemaphoreTake(s_mux, portMAX_DELAY);
+  s_store.count = std::min(in, ALL);
+  memcpy(s_store.planes, tmp, sizeof(Plane) * s_store.count);
+  s_store.rimCount = std::min(n - in, RIM);
+  memcpy(s_store.rim, tmp + in, sizeof(Plane) * s_store.rimCount);
+  s_store.state = State::Ok;
+  s_store.httpCode = code;
+  s_store.at = millis();
+  s_store.viaPc = viaPc;
+  s_store.seq++;
+  xSemaphoreGive(s_mux);
+}
+
+void trimCall(char* c) {
+  for (int i = strlen(c) - 1; i >= 0 && c[i] == ' '; i--) c[i] = 0;  // padded with spaces
+}
+
+uint16_t squawkOf(const char* sq) {
+  if (strlen(sq) != 4) return 0;
+  for (int i = 0; i < 4; i++)
+    if (sq[i] < '0' || sq[i] > '7') return 0;  // octal digits
+  return (uint16_t)atoi(sq);
+}
 
 void setState(State st, int code = 0) {
   xSemaphoreTake(s_mux, portMAX_DELAY);
@@ -129,7 +173,8 @@ void fetch() {
   const companion::Place cfg = companion::place();  // a copy: the portal may change the settings meanwhile
   const float lat0 = cfg.lat, lon0 = cfg.lon;
   const int km = cfg.radarKm;
-  const int nm = (int)ceilf(km / 1.852f);
+  const float reach = km * RIM_FACTOR;  // past the radius too: the rim
+  const int nm = (int)ceilf(reach / 1.852f);
 
   WiFiClientSecure tls;
   tls.setInsecure();  // no certificate check: public data, read only
@@ -176,7 +221,7 @@ void fetch() {
   JsonDocument filter(psramJson());
   JsonObject f = filter[src->key].add<JsonObject>();
   for (const char* k : {"hex", "flight", "r", "t", "lat", "lon", "alt_baro", "gs", "track", "true_heading",
-                        "dbFlags", "category"})
+                        "dbFlags", "category", "squawk", "baro_rate", "geom_rate"})
     f[k] = true;
   JsonDocument doc(psramJson());
   // Whole body into PSRAM first, then parse: parsing straight off the TLS
@@ -199,8 +244,9 @@ void fetch() {
     return;
   }
 
-  // Every plane in the radius, then the ALL nearest are kept (the response is
-  // not sorted by distance). The filter applies in snapshot().
+  // Every plane in reach, then the ALL nearest in the radius and the RIM past
+  // it are kept (the response is not sorted by distance). The filter applies
+  // in snapshot().
   static Plane* tmp = nullptr;  // retried each fetch: one failed allocation must not break the radar till reboot
   if (!tmp) tmp = (Plane*)ps_malloc(sizeof(Plane) * SCAN);
   if (!tmp) {
@@ -219,14 +265,19 @@ void fetch() {
     const float dy = (a["lat"].as<float>() - lat0) * 111.32f;
     const float dx = (a["lon"].as<float>() - lon0) * 111.32f * kx;
     p.distKm = sqrtf(dx * dx + dy * dy);
-    if (p.distKm > km) continue;
+    if (p.distKm > reach) continue;
     p.bearing = fmodf(atan2f(dx, dy) * RAD_TO_DEG + 360.0f, 360.0f);
     const char* call = a["flight"] | "";
     if (!*call) call = a["r"] | "";
     if (!*call) call = a["hex"] | "?";
     strlcpy(p.call, call, sizeof(p.call));
-    for (int i = strlen(p.call) - 1; i >= 0 && p.call[i] == ' '; i--) p.call[i] = 0;  // padded with spaces
+    trimCall(p.call);
     strlcpy(p.type, a["t"] | "", sizeof(p.type));
+    strlcpy(p.reg, a["r"] | "", sizeof(p.reg));
+    strlcpy(p.hex, a["hex"] | "", sizeof(p.hex));
+    p.squawk = squawkOf(a["squawk"] | "");
+    JsonVariant vr = a["baro_rate"].is<int>() ? a["baro_rate"] : a["geom_rate"];
+    p.vrate = vr.is<int>() ? (int16_t)constrain(vr.as<int>(), -32000, 32000) : VRATE_UNKNOWN;
     // alt_baro: feet, or "ground" (-1); missing = -2 (unknown)
     if (a["alt_baro"].is<int>()) p.altFt = a["alt_baro"].as<int>();
     else p.altFt = a["alt_baro"].is<const char*>() ? -1 : -2;
@@ -238,19 +289,9 @@ void fetch() {
     p.ground = p.altFt == -1 || (p.altFt >= 0 && p.altFt < 500 && p.gsKt < 40);
     n++;
   }
-  std::sort(tmp, tmp + n, [](const Plane& a, const Plane& b) { return a.distKm < b.distKm; });
-  const int inRadius = n;
-  if (n > ALL) n = ALL;
-
-  xSemaphoreTake(s_mux, portMAX_DELAY);
-  s_store.count = n;
-  memcpy(s_store.planes, tmp, sizeof(Plane) * n);
-  s_store.state = State::Ok;
-  s_store.httpCode = 200;
-  s_store.at = millis();
-  s_store.seq++;
-  xSemaphoreGive(s_mux);
-  Serial.printf("Radar: %d planes within %d km from %s (%u B)\n", inRadius, km, src->name, (unsigned)sink.len);
+  if (pcFresh(millis())) return;  // the PC's push came meanwhile: it wins
+  publish(tmp, n, km, false, 200);
+  Serial.printf("Radar: %d planes within %.0f km from %s (%u B)\n", n, reach, src->name, (unsigned)sink.len);
 }
 
 void run(void*) {
@@ -265,7 +306,10 @@ void run(void*) {
       continue;
     }
     const uint32_t now = millis();
-    if (s_due != 0 && (int32_t)(now - s_due) < 0) {
+    // The PC agent does the work: while its pushes come, or it was just asked
+    const uint32_t asked = s_askAt;
+    const bool waitPc = asked && now - asked < ASK_GRACE_MS;
+    if (pcFresh(now) || waitPc || (s_due != 0 && (int32_t)(now - s_due) < 0)) {
       vTaskDelay(pdMS_TO_TICKS(100));
       continue;
     }
@@ -295,7 +339,11 @@ void setActive(bool on, uint8_t who) {
   if (s_active && !was && (!s_lastStartMs || millis() - s_lastStartMs >= REFRESH_MS)) s_due = 0;
 }
 
-void refreshSoon() { s_due = 0; }
+void refreshSoon() {
+  s_due = 0;
+  s_pcAt = 0;   // the place or radius changed: the PC's data is for the old one
+  s_askAt = 0;  // ask the PC again now
+}
 
 void snapshot(Snapshot& out, uint8_t filter) {
   if (!s_mux) return;
@@ -310,7 +358,118 @@ void snapshot(Snapshot& out, uint8_t filter) {
     const Plane& p = s_store.planes[i];
     if (filter == BOTH || (filter == ON_GROUND) == p.ground) out.planes[out.count++] = p;
   }
+  out.rimCount = 0;
+  for (int i = 0; i < s_store.rimCount; i++) {
+    const Plane& p = s_store.rim[i];
+    if (filter == BOTH || (filter == ON_GROUND) == p.ground) out.rim[out.rimCount++] = p;
+  }
+  out.viaPc = s_store.viaPc;
   xSemaphoreGive(s_mux);
+}
+
+const char* emergencyName(uint16_t sq) {
+  switch (sq) {
+    case 7700: return "EMERGENCY";
+    case 7600: return "RADIO FAILURE";
+    case 7500: return "HIJACK";
+    default: return "";
+  }
+}
+
+void tick() {
+  if (!s_active) {
+    s_askAt = 0;  // the next open asks at once
+    return;
+  }
+  const uint32_t now = millis();
+  if (s_askOffUntil && (int32_t)(now - s_askOffUntil) < 0) return;
+  s_askOffUntil = 0;
+  if (s_askAt && now - s_askAt < ASK_MS) return;
+  const PcSource* pc = pcForApp("radar");
+  if (!pc || !pc->paired || !pc->data.online || (!pc->cmdPort && !pc->viaSerial)) return;
+  const companion::Place cfg = companion::place();
+  char cmd[sizeof(s_asked)];
+  snprintf(cmd, sizeof(cmd), "radar:%.4f:%.4f:%u", cfg.lat, cfg.lon, (unsigned)cfg.radarKm);
+  String err;
+  if (!pcSendCommand(pc->id, cmd, err)) {
+    s_askAt = (now - ASK_MS + 2000) | 1;  // no nonce yet, say: try again in 2 s
+    return;
+  }
+  s_askAt = now | 1;
+  strlcpy(s_asked, cmd, sizeof(s_asked));
+}
+
+void askResult(bool ok, const String& msg) {
+  if (ok) return;
+  if (msg.indexOf("not enabled") >= 0) {  // an agent without td_radar: the deck fetches
+    s_askOffUntil = (millis() + ASK_OFF_MS) | 1;
+    s_askAt = 0;
+  } else {
+    s_askAt = (millis() - ASK_MS + 3000) | 1;  // again in 3 s
+  }
+}
+
+bool applyPush(const String& json, IPAddress from, String& err) {
+  JsonDocument doc(psramJson());
+  if (deserializeJson(doc, json)) {
+    err = "bad JSON";
+    return false;
+  }
+  const char* id = doc["pc_id"] | "";
+  const PcSource* pc = id[0] ? pcSource(id) : nullptr;
+  if (!pc || !(pc->ip == from)) {
+    err = "unknown PC (its agent must be sending metrics)";
+    return false;
+  }
+  if (pc != pcForApp("radar")) {
+    err = "the radar follows another PC";
+    return false;
+  }
+  // For the place and radius shown now, else an old request's answer
+  const companion::Place cfg = companion::place();
+  if (fabsf((doc["lat"] | 999.0f) - cfg.lat) > 0.001f || fabsf((doc["lon"] | 999.0f) - cfg.lon) > 0.001f ||
+      (doc["km"] | 0) != cfg.radarKm) {
+    err = "for another place or radius";
+    return false;
+  }
+  if (!s_active) return true;  // closed meanwhile: nothing to do
+  const int code = doc["code"] | 200;
+  if (code != 200) {  // the agent's fetch failed: the deck's own would too (same network)
+    s_pcAt = millis() | 1;
+    setState(State::Error, code);
+    return true;
+  }
+  static Plane* tmp = nullptr;  // the web server's task only
+  if (!tmp) tmp = (Plane*)ps_malloc(sizeof(Plane) * (ALL + RIM));
+  if (!tmp) {
+    err = "out of memory";
+    return false;
+  }
+  // [call, type, reg, dist (0.1 km), bearing, alt, gs, track, vrate, squawk, kind, ground, hex]
+  int n = 0;
+  for (JsonArrayConst r : doc["p"].as<JsonArrayConst>()) {
+    if (n >= ALL + RIM) break;
+    Plane& p = tmp[n];
+    strlcpy(p.call, r[0] | "", sizeof(p.call));
+    if (!p.call[0]) continue;
+    trimCall(p.call);
+    strlcpy(p.type, r[1] | "", sizeof(p.type));
+    strlcpy(p.reg, r[2] | "", sizeof(p.reg));
+    p.distKm = (r[3] | 0) / 10.0f;
+    p.bearing = fmodf((r[4] | 0.0f) + 360.0f, 360.0f);
+    p.altFt = r[5].is<int>() ? r[5].as<int>() : -2;
+    p.gsKt = (int16_t)constrain(r[6] | 0, 0, 2000);
+    p.track = r[7].is<int>() ? (int16_t)constrain(r[7].as<int>(), 0, 359) : -1;
+    p.vrate = r[8].is<int>() ? (int16_t)constrain(r[8].as<int>(), -32000, 32000) : VRATE_UNKNOWN;
+    p.squawk = (uint16_t)constrain(r[9] | 0, 0, 7777);
+    p.kind = (uint8_t)constrain(r[10] | 0, 0, 2);
+    p.ground = (r[11] | 0) != 0;
+    strlcpy(p.hex, r[12] | "", sizeof(p.hex));
+    n++;
+  }
+  s_pcAt = millis() | 1;
+  publish(tmp, n, cfg.radarKm, true, 200);
+  return true;
 }
 
 }  // namespace flights

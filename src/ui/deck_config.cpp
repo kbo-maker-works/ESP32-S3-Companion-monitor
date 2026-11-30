@@ -17,9 +17,7 @@ namespace {
 
 const char* const CONFIG_PATH = "/deck.json";
 
-// Built-in starter deck: a desk page (clock, PC media and volume, a few PC
-// metrics and commands) and the PC stats from the companion's first eight
-// metrics.
+// Built-in starter deck: the Home launcher, a tile for each app.
 const char kDefaultDeck[] PROGMEM = R"JSON({
   "schema": 1,
   "theme": "midnight",
@@ -29,14 +27,14 @@ const char kDefaultDeck[] PROGMEM = R"JSON({
       "tiles": [
         { "id": "ia", "type": "action", "label": "AI", "icon": "mdi:robot-outline",
           "tap": { "action": "app", "app": "ia" } },
-        { "id": "sistema", "type": "action", "label": "System", "icon": "mdi:chip",
-          "tap": { "action": "app", "app": "sistema" } },
-        { "id": "red", "type": "action", "label": "Network", "icon": "mdi:lan",
-          "tap": { "action": "app", "app": "red" } },
+        { "id": "work", "type": "action", "label": "Work", "icon": "mdi:briefcase-outline",
+          "tap": { "action": "app", "app": "work" } },
+        { "id": "stocks", "type": "action", "label": "Stocks", "icon": "mdi:chart-line",
+          "tap": { "action": "app", "app": "stocks" } },
         { "id": "radar", "type": "action", "label": "Radar", "icon": "mdi:radar",
           "tap": { "action": "app", "app": "radar" } },
-        { "id": "audio", "type": "action", "label": "Audio", "icon": "mdi:speaker",
-          "tap": { "action": "app", "app": "audio" } },
+        { "id": "bench", "type": "action", "label": "Bench", "icon": "mdi:soldering-iron",
+          "tap": { "action": "app", "app": "bench" } },
         { "id": "ajustes", "type": "action", "label": "Settings", "icon": "mdi:cog-outline",
           "tap": { "action": "app", "app": "ajustes" } }
       ] }
