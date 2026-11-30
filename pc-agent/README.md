@@ -33,6 +33,18 @@
   doesn't give it to a normal process); its sensor must be on in Afterburner's
   Monitoring tab. A metric whose source isn't running isn't sent.
 
+  **The game in front** (td_game.py, Windows): RTSS also gives the full path
+  of the .exe whose FPS it measures. While it draws, the agent sends its name
+  and icon in `pcstate.game` (`{"name", "icon": <crc32>}`) for the deck's
+  **Game** widget (icon, name, FPS, frame time and GPU temperature). Both come
+  from the file on disk, read once per game: the icon from the .exe itself
+  (`PrivateExtractIconsW`, 256 px), the name from its version information
+  (ProductName, else FileDescription, else its folder under
+  `steamapps\common`, else the file's name). Nothing touches the game's
+  process, so anti-cheat sees nothing. The deck fetches the icon from the
+  cover server, `GET /icon?id=<crc32>&s=<px>`. To check a game by hand:
+  `.venv\Scripts\python.exe td_game.py "<path to its .exe>"`.
+
   With these the packet can outgrow PACKET_MAX (a song playing, the deck
   paired): Claude's state then goes in a packet of its own, sent first, rather
   than the session list being cut.
@@ -48,7 +60,13 @@
   Mac's Batteries widget shows. macOS publishes them as power sources (IOKit,
   as `pmset -g accps` lists them): no permission needed. Only devices that
   report a battery to macOS appear, and only while connected (a sleeping
-  mouse drops out). Windows: the PC's own battery only, for now.
+  mouse drops out). Windows: the PC's own battery, plus a Corsair Void Elite
+  Wireless headset through its USB dongle (hidapi, HeadsetControl's protocol;
+  iCUE may stay open): its charge, the charging bolt while on its cable, left
+  out while it is off. And a Glorious Model O 2 Wireless (dongle or cable): it
+  can't be asked, so a thread waits for the battery report the mouse sends now
+  and then (minutes apart), as Glorious CORE does; the last one is kept in
+  `~/.touchdeck/glorious_battery.json` for restarts.
 
 - **Bambu printers through Bambu Cloud** (td_bambu.py, below): for the deck's
   printer pages and tiles, with the printer left in cloud mode.
@@ -515,6 +533,8 @@ Claude + Antigravity (four rows).
   password, no permission prompt, no extra packages (sips, part of macOS,
   resizes the cover).
 - **Cover**: served on TCP 4211, `GET /art?id=<crc32>&s=<px>`, raw RGB565.
+  The game's icon goes on the same port (Windows), `GET /icon?id=<crc32>&s=<px>`,
+  RGB565A8: the RGB565 plane, then one alpha byte a pixel.
 - **Volume**: master volume and mute in `pcstate` (Windows: pycaw; macOS: `osascript`).
 - **Commands** (the tile's buttons, PC volume): UDP 4212, signed with the key
   from pairing. Only media, volume, Keep awake and the Work app's links run;

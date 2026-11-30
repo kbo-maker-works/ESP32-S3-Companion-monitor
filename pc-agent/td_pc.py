@@ -7,6 +7,8 @@ CompaDeck agent: the PC side of the deck's Now playing and PC control tiles.
              td_media_mac.MacMedia instead, with the same interface.
   * ArtServer  GET /art?id=<crc32>&s=<px> -> the cover, px x px raw RGB565
              (little-endian), as the deck's Now playing tile fetches it.
+             GET /icon?id=<crc32>&s=<px> -> the game's icon, px x px RGB565A8
+             (td_game.py), for the deck's Game widget (Windows).
   * Volume   master volume and mute (pycaw); MacVolume on macOS (osascript).
   * Commands  signed commands from the deck on UDP: {"pc","cmd","nonce","sig"},
              sig = hex HMAC-SHA256(key, "pc_id|nonce|cmd") over a single-use
@@ -294,8 +296,9 @@ class MacVolume:
 # ---------------------------------------------------------------------------
 # Cover server
 # ---------------------------------------------------------------------------
-def start_art_server(media, allowed=None):
-    """allowed(ip) -> bool: who may fetch the cover (the deck), None = anyone."""
+def start_art_server(media, allowed=None, games=None):
+    """allowed(ip) -> bool: who may fetch the cover (the deck), None = anyone.
+    media: the cover's source, games: the game icons' (td_game.Games); either may be None."""
     class Handler(BaseHTTPRequestHandler):
         timeout = 5  # a slow client must not hold a thread for ever
 
@@ -307,10 +310,11 @@ def start_art_server(media, allowed=None):
             q = parse_qs(u.query)
             data = None
             try:
-                if u.path == "/art":
-                    px = int(q.get("s", ["0"])[0])
-                    if 32 <= px <= 200:
-                        data = media.cover(q.get("id", [""])[0], px)
+                px = int(q.get("s", ["0"])[0])
+                if u.path == "/art" and media and 32 <= px <= 200:
+                    data = media.cover(q.get("id", [""])[0], px)
+                elif u.path == "/icon" and games and 16 <= px <= 128:
+                    data = games.icon(q.get("id", [""])[0], px)
             except Exception as e:
                 print("art: %s" % e, flush=True)
             if not data:

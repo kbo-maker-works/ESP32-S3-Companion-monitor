@@ -483,6 +483,7 @@ class Metrics:
         self.net_t = time.monotonic()
         self.gpu = Gpu()
         self.hwmon = None
+        self.app = None  # the .exe RTSS sees drawing (its FPS), for the Game widget's icon
         if os.name == "nt":
             import td_hwmon  # RTSS and MSI Afterburner, read only while they run
             self.hwmon = td_hwmon
@@ -535,6 +536,7 @@ class Metrics:
             m += [x for x in ((7, "GPUW", "W", power), (14, "GPU FAN", "%", fan), (15, "GPU CLOCK", "MHz", clock))
                   if x[3] is not None]
         hw = self.hwmon.read() if self.hwmon else {}
+        self.app = hw.get("app")
         for mid, name, unit, key in ((12, "FPS", "FPS", "fps"), (13, "FRAMETIME", "ms", "frametime"),
                                      (16, "CPUT", "C", "cpu_temp"), (17, "CPUW", "W", "cpu_power")):
             if key in hw:
@@ -601,7 +603,8 @@ class PcSide:
 
     def __init__(self, pc_id, handlers=None, awake=None, batteries=None, deck=None):
         self.deck = deck  # () -> the deck's address (Target.get), for the cover server
-        self.media = self.volume = self.commands = self.keyring = None
+        self.media = self.volume = self.commands = self.keyring = self.games = None
+        self.art = False  # the cover server runs (covers and game icons)
         self.awake = awake
         self.batteries = batteries
         try:
@@ -618,10 +621,20 @@ class PcSide:
                 print("volume off: %s" % e, flush=True)
             try:
                 self.media = td_pc.Media()
-                td_pc.start_art_server(self.media, self._from_deck)
             except Exception as e:
                 print("media off: %s" % e, flush=True)
                 self.media = None
+            try:  # the game RTSS sees drawing: its name and icon (Game widget)
+                import td_game
+                self.games = td_game.Games()
+            except Exception as e:
+                print("game icons off: %s" % e, flush=True)
+            if self.media or self.games:
+                try:
+                    td_pc.start_art_server(self.media, self._from_deck, self.games)
+                    self.art = True
+                except OSError as e:
+                    print("cover server off: %s" % e, flush=True)
         elif sys.platform == "darwin":  # Now playing through Apple's python3 (td_media_mac.py)
             self.volume = td_pc.MacVolume()  # output volume and mute (osascript)
             try:
@@ -630,6 +643,7 @@ class PcSide:
                 if py:
                     self.media = td_media_mac.MacMedia(py)
                     td_pc.start_art_server(self.media, self._from_deck)
+                    self.art = True
                 else:
                     print("media off: needs Apple's Command Line Tools (xcode-select --install)", flush=True)
             except Exception as e:
@@ -647,7 +661,8 @@ class PcSide:
         addr = self.deck() if self.deck else BROADCAST
         return addr == BROADCAST or ip == addr
 
-    def fill(self, pkt):
+    def fill(self, pkt, app=None):
+        """app: the .exe RTSS sees drawing (Metrics.app), for state["game"]."""
         state = {}
         if self.volume:
             vol, mute = self.volume.read()
@@ -666,6 +681,15 @@ class PcSide:
         media = self.media.snapshot() if self.media else None
         if media:
             state["media"] = media
+        game = None
+        if self.games and app:
+            try:
+                game = self.games.lookup(app)
+            except Exception as e:  # an odd .exe must not stop the metrics
+                print("game: %s" % e, flush=True)
+        if game:
+            state["game"] = game  # {"name", "icon"}: the Game widget fetches the icon at art_port
+        if self.art and (media or game):
             pkt["art_port"] = self.td.ART_PORT
         if state:
             pkt["pcstate"] = state
@@ -833,7 +857,7 @@ def build_packets(metrics, pc_id, pc_name, pc=None, asks=None):
     if os.path.isdir(SESSIONS_DIR) or os.path.isdir(USAGE_DIR):
         pkt["claude"] = claude_state(now)
     if pc:
-        pc.fill(pkt)
+        pc.fill(pkt, metrics.app)
     # Over PACKET_MAX the deck gets a cut packet and drops it. Claude's state
     # then goes on its own, first (the deck takes a Claude-only packet without
     # touching the metrics or the PC state); it carries the command port and

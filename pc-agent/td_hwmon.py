@@ -5,7 +5,8 @@ read: no admin, no driver, no extra package (ctypes only). Nothing to set up
 beyond having them running, as anyone who watches their FPS already does.
 
 - RTSS ("RTSSSharedMemoryV2"): the frame rate and frame time of the 3D app it
-  last saw in the foreground, the one its OSD shows.
+  last saw in the foreground, the one its OSD shows, and that app's .exe path
+  (td_game.py takes its icon and name from it).
 - Afterburner ("MAHMSharedMemory"): every sensor its Monitoring tab lists. The
   agent takes the CPU's temperature and power, which Windows doesn't give a
   normal process (psutil has no sensors_temperatures() there).
@@ -83,7 +84,7 @@ def _rtss_size(head):
 def _rtss_parse(head, p):
     _, ver, esize, off, count = struct.unpack_from("<5I", head)
     fg_pid = struct.unpack_from("<I", head, 68)[0] if ver >= 0x0002000F else 0
-    best = None  # (time1, frames, time0, frametime)
+    best = None  # (time1, frames, time0, frametime, entry address)
     for i in range(count):
         o = p + off + i * esize
         pid = struct.unpack("<I", ctypes.string_at(o, 4))[0]
@@ -91,16 +92,20 @@ def _rtss_parse(head, p):
             continue
         _, t0, t1, frames, ft = _APP.unpack(ctypes.string_at(o + 4 + MAX_PATH, _APP.size))
         if fg_pid:
-            best = (t1, frames, t0, ft)
+            best = (t1, frames, t0, ft, o)
             break
         if t1 > t0 and (best is None or t1 > best[0]):  # old RTSS: the freshest app
-            best = (t1, frames, t0, ft)
+            best = (t1, frames, t0, ft, o)
     out = {"fps": 0.0, "frametime": 0.0}
     if best:
-        t1, frames, t0, ft = best
+        t1, frames, t0, ft, o = best
         age = (_k32.GetTickCount() - t1) & 0xFFFFFFFF
         if t1 > t0 and age < STALE_MS:  # closed or minimized: it stops drawing
             out = {"fps": 1000.0 * frames / (t1 - t0), "frametime": ft / 1000.0}
+            # Its executable's full path, in the ANSI code page (td_game.py: icon and name)
+            name = ctypes.string_at(o + 4, MAX_PATH).split(b"\0", 1)[0]
+            if name:
+                out["app"] = name.decode("mbcs", "replace")
     return out
 
 
@@ -133,8 +138,9 @@ def _mahm_parse(head, p):
 
 
 def read():
-    """{"fps", "frametime"} while RTSS runs, {"cpu_temp", "cpu_power"} while
-    Afterburner does (each only if it monitors that sensor)."""
+    """{"fps", "frametime"} while RTSS runs, plus "app" (the drawing app's .exe
+    path) while it draws; {"cpu_temp", "cpu_power"} while Afterburner does
+    (each only if it monitors that sensor)."""
     out = {}
     for args in (("RTSSSharedMemoryV2", 72, _rtss_size, _rtss_parse),
                  ("MAHMSharedMemory", 24, _mahm_size, _mahm_parse)):

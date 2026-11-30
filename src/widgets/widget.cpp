@@ -13,6 +13,7 @@
 namespace widget {
 extern const Def kRadarWidget;   // widget_radar.cpp
 extern const Def kStocksWidget;  // widget_stocks.cpp
+extern const Def kGameWidget;    // widget_game.cpp
 namespace {
 
 using namespace deckui;
@@ -1726,7 +1727,8 @@ const Def kJira = {"jira", "Jira filter", nullptr, work::kJiraVariants,
 const Def kPc = {"pc", "PC stats", nullptr, pcstats::kVariants, 4,
                  pcstats::create, pcstats::update, pcstats::resize, pcstats::destroy, nullptr, true};
 
-const Def* const kWidgets[] = {&kWeather, &kMascot, &kQuota, &kGitlab, &kJira, &kPc, &kRadarWidget, &kStocksWidget};
+const Def* const kWidgets[] = {&kWeather, &kMascot, &kQuota,        &kGitlab,       &kJira,
+                               &kPc,      &kGameWidget, &kRadarWidget, &kStocksWidget};
 constexpr size_t kCount = sizeof(kWidgets) / sizeof(kWidgets[0]);
 
 }  // namespace

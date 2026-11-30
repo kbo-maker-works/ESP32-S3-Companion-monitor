@@ -72,6 +72,10 @@ struct PcState {
   int32_t dur, pos, t0;  // seconds, 0 = unknown; t0 is a Unix epoch
   char   art[9];         // CRC32 of the source cover, empty = none
   char   title[200], artist[200];  // UTF-8, up to 48 characters each
+  // The game RTSS sees drawing ("game": {"name", "icon"}, pc-agent/td_game.py),
+  // "" = none; its icon comes from the cover server's /icon (httpIconFetch).
+  char   game[52];
+  char   gameIcon[9];    // CRC32 of the icon, "" = it has none
 };
 enum : int8_t { PC_MEDIA_STOPPED = 0, PC_MEDIA_PAUSED, PC_MEDIA_PLAYING };
 

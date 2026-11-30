@@ -398,6 +398,11 @@ static void parsePacket(const char* json, IPAddress from, bool serial) {
   if (fromHex(media["art"] | (const char*)nullptr, art, sizeof(art))) toHex(art, sizeof(art), st.art);
   asciiPunct(st.title);
   asciiPunct(st.artist);
+  JsonObjectConst game = ps["game"];
+  strlcpy(st.game, game["name"] | "", sizeof(st.game));
+  asciiPunct(st.game);
+  st.gameIcon[0] = 0;
+  if (fromHex(game["icon"] | (const char*)nullptr, art, sizeof(art))) toHex(art, sizeof(art), st.gameIcon);
   // A state-only packet (sent when the state changes between metrics
   // packets) leaves the metrics and the chart history alone.
   if (doc["metrics"].isNull() && !ps.isNull()) {

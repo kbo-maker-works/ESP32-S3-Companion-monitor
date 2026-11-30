@@ -8,6 +8,8 @@ winrt-Windows.Foundation>=2.0; sys_platform == "win32"
 winrt-Windows.Foundation.Collections>=2.0; sys_platform == "win32"
 winrt-Windows.Media.Control>=2.0; sys_platform == "win32"
 winrt-Windows.Storage.Streams>=2.0; sys_platform == "win32"
+# td_batteries.py: a Corsair Void headset's battery, through its USB dongle
+hidapi>=0.14; sys_platform == "win32"
 # td_work.py (Work app: GitLab, Jira) needs nothing beyond the standard library
 # td_bambu.py (Bambu printers through Bambu Cloud): its MQTT broker
 paho-mqtt>=2.0

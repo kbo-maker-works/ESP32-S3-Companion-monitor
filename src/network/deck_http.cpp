@@ -18,6 +18,15 @@ struct Job {
   bool sensor = false;
   String artId;
   int artPx = 0;  // a cover: raw RGB565 from the companion
+  bool icon = false;  // a game's icon instead: RGB565A8
+};
+
+// A finished cover or icon, waiting for the UI.
+struct ArtSlot {
+  bool busy = false, done = false;
+  String id;
+  int px = 0;
+  uint8_t* pixels = nullptr;
 };
 
 QueueHandle_t s_jobs = nullptr;
@@ -25,10 +34,7 @@ QueueHandle_t s_done = nullptr;  // HttpOutcome*
 SemaphoreHandle_t s_lock = nullptr;
 TaskHandle_t s_task = nullptr;
 uint32_t s_nextTicket = 1;
-bool s_artBusy = false, s_artDone = false;
-String s_artId;
-int s_artPx = 0;
-uint8_t* s_artPixels = nullptr;
+ArtSlot s_art, s_icon;  // under s_lock
 // The last few finished tests, so two quick Test clicks both get an answer.
 struct TestResult {
   uint32_t ticket = 0;
@@ -292,7 +298,7 @@ void run(const Job& j, int& code, String& err, String* body) {
 
 void fetchArt(const Job& j) {
   uint8_t* pixels = nullptr;
-  const size_t bytes = j.artPx * j.artPx * 2;
+  const size_t bytes = j.artPx * j.artPx * (j.icon ? 3 : 2);
   if (WiFi.status() == WL_CONNECTED) {
     WiFiClient client;
     HTTPClient http;
@@ -321,10 +327,11 @@ void fetchArt(const Job& j) {
     http.end();
   }
   xSemaphoreTake(s_lock, portMAX_DELAY);
-  s_artId = j.artId;
-  s_artPx = j.artPx;
-  s_artPixels = pixels;
-  s_artDone = true;
+  ArtSlot& slot = j.icon ? s_icon : s_art;
+  slot.id = j.artId;
+  slot.px = j.artPx;
+  slot.pixels = pixels;
+  slot.done = true;
   xSemaphoreGive(s_lock);
 }
 
@@ -387,38 +394,48 @@ bool enqueue(const TileAction& a, const String& label, uint32_t ticket, bool sen
   return false;
 }
 
-}  // namespace
-
-bool httpArtFetch(IPAddress ip, uint16_t port, const char* id, int px) {
-  if (!port || !id || strlen(id) != 8 || px < 32 || px > 200 || !ensureTask()) return false;
+// A cover (/art) or a game's icon (/icon) from the companion's cover server.
+bool queueArt(bool icon, IPAddress ip, uint16_t port, const char* id, int px) {
+  const int lo = icon ? 16 : 32, hi = icon ? 128 : 200;
+  if (!port || !id || strlen(id) != 8 || px < lo || px > hi || !ensureTask()) return false;
   for (int i = 0; i < 8; i++) if (!isxdigit((unsigned char)id[i])) return false;
-  xSemaphoreTake(s_lock, portMAX_DELAY);
-  if (s_artBusy) { xSemaphoreGive(s_lock); return false; }
-  Job* j = new Job{};
+  Job* j = new (std::nothrow) Job{};
+  if (!j) return false;
   j->artId = id;
   j->artPx = px;
-  j->a.url = "http://" + ip.toString() + ":" + String(port) + "/art?id=" + id + "&s=" + String(px);
-  s_artBusy = xQueueSend(s_jobs, &j, 0) == pdTRUE;
-  if (!s_artBusy) delete j;
-  const bool queued = s_artBusy;
+  j->icon = icon;
+  j->a.url = "http://" + ip.toString() + ":" + String(port) + (icon ? "/icon?id=" : "/art?id=") + id +
+             "&s=" + String(px);
+  xSemaphoreTake(s_lock, portMAX_DELAY);
+  ArtSlot& slot = icon ? s_icon : s_art;
+  bool queued = false;
+  if (!slot.busy) queued = slot.busy = xQueueSend(s_jobs, &j, 0) == pdTRUE;
   xSemaphoreGive(s_lock);
+  if (!queued) delete j;
   return queued;
 }
 
-bool httpArtTake(String& id, int& px, uint8_t*& pixels) {
+bool takeArt(ArtSlot& slot, String& id, int& px, uint8_t*& pixels) {
   if (!s_lock) return false;
   xSemaphoreTake(s_lock, portMAX_DELAY);
-  const bool done = s_artDone;
+  const bool done = slot.done;
   if (done) {
-    id = s_artId;
-    px = s_artPx;
-    pixels = s_artPixels;
-    s_artPixels = nullptr;
-    s_artBusy = s_artDone = false;
+    id = slot.id;
+    px = slot.px;
+    pixels = slot.pixels;
+    slot.pixels = nullptr;
+    slot.busy = slot.done = false;
   }
   xSemaphoreGive(s_lock);
   return done;
 }
+
+}  // namespace
+
+bool httpArtFetch(IPAddress ip, uint16_t port, const char* id, int px) { return queueArt(false, ip, port, id, px); }
+bool httpArtTake(String& id, int& px, uint8_t*& pixels) { return takeArt(s_art, id, px, pixels); }
+bool httpIconFetch(IPAddress ip, uint16_t port, const char* id, int px) { return queueArt(true, ip, port, id, px); }
+bool httpIconTake(String& id, int& px, uint8_t*& pixels) { return takeArt(s_icon, id, px, pixels); }
 
 bool httpSend(const TileAction& a, const String& label) { return enqueue(a, label, 0); }
 

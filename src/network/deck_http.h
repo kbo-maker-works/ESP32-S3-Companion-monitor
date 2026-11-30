@@ -31,6 +31,11 @@ bool httpTestResult(uint32_t ticket, int& code, String& err, std::shared_ptr<cha
 bool httpArtFetch(IPAddress ip, uint16_t port, const char* id, int px);
 // A finished job, including failure (pixels == nullptr). Caller owns pixels.
 bool httpArtTake(String& id, int& px, uint8_t*& pixels);
+// The same for a game's icon (the Game widget): /icon on the cover server,
+// px x px RGB565A8 (the RGB565 plane, then the alpha one), px 16..128. A slot
+// of its own, so a cover and an icon never take each other's result.
+bool httpIconFetch(IPAddress ip, uint16_t port, const char* id, int px);
+bool httpIconTake(String& id, int& px, uint8_t*& pixels);
 
 constexpr int HTTP_HISTORY_POINTS = 48;
 struct HttpSensorValue {
