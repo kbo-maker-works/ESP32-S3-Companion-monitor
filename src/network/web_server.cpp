@@ -30,6 +30,10 @@
 #include "widgets/widget.h"
 #include "core/companion_settings.h"
 #include "services/flight_service.h"
+#include "services/flight_info.h"
+#include "services/radar_map.h"
+#include "apps/app_radar.h"
+#include "apps/app_ia.h"
 #include "services/weather_service.h"
 #include <LittleFS.h>
 #include <WebServer.h>
@@ -2042,12 +2046,16 @@ static void handleWallsStatus() {
   const size_t offset = std::max<long>(0, server.arg("offset").toInt());
   const size_t limit = server.hasArg("limit") ? constrain(server.arg("limit").toInt(), 1, 96) : 24;
   auto all = deck::wallListDir(deck::wallDir(p, daily));
+  // ?order=new: newest first. Uploads are numbered in order, so in name order a
+  // new picture lands on the gallery's last page, behind "Show more".
+  const bool newest = server.arg("order") == "new";
   JsonDocument doc(psramJson());
   JsonArray files = doc["files"].to<JsonArray>();
   for (size_t i = offset; i < all.size() && i - offset < limit; i++) {
+    const auto& f = all[newest ? all.size() - 1 - i : i];
     JsonObject item = files.add<JsonObject>();
-    item["n"] = deck::wallSource() == 2 ? String(daily ? "d/" : "m/") + all[i].name() : all[i].name();
-    item["s"] = all[i].size;
+    item["n"] = deck::wallSource() == 2 ? String(daily ? "d/" : "m/") + f.name() : f.name();
+    item["s"] = f.size;
   }
   doc["count"] = all.size();
   doc["offset"] = offset;
@@ -2457,6 +2465,99 @@ static void handlePcStocks(bool chart) {
   sendJsonMessage(200, true, "OK");
 }
 
+// POST /api/pc/flights - the radar's planes, fetched and parsed by a PC agent
+// (pc-agent/td_radar.py) after the deck asked for them.
+static void handlePcFlights() {
+  const String& body = server.arg("plain");
+  String err;
+  if (!body.length() || body.length() > 16384) {
+    sendJsonMessage(400, false, "Expected a JSON body up to 16 KB");
+    return;
+  }
+  if (!flights::applyPush(body, server.client().remoteIP(), err)) {
+    sendJsonMessage(403, false, err.c_str());
+    return;
+  }
+  sendJsonMessage(200, true, "OK");
+}
+
+// POST /api/pc/flights/info - what the agent found about the flight card's plane.
+static void handlePcFlightInfo() {
+  const String& body = server.arg("plain");
+  String err;
+  if (!body.length() || body.length() > 4096) {
+    sendJsonMessage(400, false, "Expected a JSON body up to 4 KB");
+    return;
+  }
+  if (!flightinfo::applyInfo(body, server.client().remoteIP(), err)) {
+    sendJsonMessage(403, false, err.c_str());
+    return;
+  }
+  sendJsonMessage(200, true, "OK");
+}
+
+// POST /api/pc/flights/photo?pc_id=&hex=&by= - its photo (multipart, a JPEG);
+// POST /api/pc/flights/logo?pc_id=&code= - its airline's logo, the same way.
+static String s_flightPhotoErr;
+static void handlePcFlightPhotoUpload() {
+  if (!multipartRequest()) return;
+  HTTPUpload& up = server.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    s_flightPhotoErr = "";
+    const bool logo = server.uri().endsWith("/logo");
+    const bool ok = logo ? flightinfo::logoBegin(server.arg("pc_id"), server.arg("code"), server.client().remoteIP(),
+                                                 s_flightPhotoErr)
+                         : flightinfo::photoBegin(server.arg("pc_id"), server.arg("hex"), server.arg("by"),
+                                                  server.client().remoteIP(), s_flightPhotoErr);
+    if (!ok && !s_flightPhotoErr.length()) s_flightPhotoErr = "refused";
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (!s_flightPhotoErr.length()) flightinfo::photoWrite(up.buf, up.currentSize);
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (!s_flightPhotoErr.length() && !flightinfo::photoEnd(s_flightPhotoErr) && !s_flightPhotoErr.length())
+      s_flightPhotoErr = "failed";
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    flightinfo::photoAbort();
+    s_flightPhotoErr = "aborted";
+  }
+}
+static void handlePcFlightPhotoDone() {
+  if (!multipartRequest()) {
+    sendJsonMessage(400, false, "Expected a multipart upload");
+    return;
+  }
+  if (s_flightPhotoErr.length()) sendJsonMessage(403, false, s_flightPhotoErr.c_str());
+  else sendJsonMessage(200, true, "OK");
+}
+
+// POST /api/pc/flights/map?pc_id=&key= - the radar's map background (multipart, a JPEG).
+static String s_radarMapErr;
+static void handlePcRadarMapUpload() {
+  if (!multipartRequest()) return;
+  HTTPUpload& up = server.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    s_radarMapErr = "";
+    if (!radarmap::uploadBegin(server.arg("pc_id"), server.arg("key"), server.client().remoteIP(), s_radarMapErr) &&
+        !s_radarMapErr.length())
+      s_radarMapErr = "refused";
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (!s_radarMapErr.length()) radarmap::uploadWrite(up.buf, up.currentSize);
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (!s_radarMapErr.length() && !radarmap::uploadEnd(s_radarMapErr) && !s_radarMapErr.length())
+      s_radarMapErr = "failed";
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    radarmap::uploadAbort();
+    s_radarMapErr = "aborted";
+  }
+}
+static void handlePcRadarMapDone() {
+  if (!multipartRequest()) {
+    sendJsonMessage(400, false, "Expected a multipart upload");
+    return;
+  }
+  if (s_radarMapErr.length()) sendJsonMessage(403, false, s_radarMapErr.c_str());
+  else sendJsonMessage(200, true, "OK");
+}
+
 // POST /api/pc/printers - a PC agent's Bambu Cloud printers (pc-agent/td_bambu.py),
 // already parsed; only the cloud printers configured with their serial take it.
 static void handlePcPrinters() {
@@ -2593,6 +2694,20 @@ static void handlePcForget() {
 // POST /api/deck/tap?tile=<id>[&hold=1] - bench hook, a tap or hold on a tile
 // (runs its action, or opens the confirm card).
 static void handleDeckTap() {
+  if (server.hasArg("ia")) {  // ?ia=list|crew: the AI app's view
+    const bool ok = app::iaTestView(server.arg("ia") == "crew");
+    sendJsonMessage(ok ? 200 : 404, ok, ok ? "View" : "AI app not open");
+    return;
+  }
+  if (server.arg("radar") == "hit") {  // ?radar=hit&x=&y=: what a touch there hits
+    sendJsonMessage(200, true, app::radarTestHit(server.arg("x").toInt(), server.arg("y").toInt()).c_str());
+    return;
+  }
+  if (server.hasArg("radar")) {  // ?radar=<n>: the Radar app's n-th plane's card (-1 closes)
+    const bool ok = app::radarTestCard(server.arg("radar").toInt());
+    sendJsonMessage(ok ? 200 : 404, ok, ok ? "Card" : "Radar not open or no such plane");
+    return;
+  }
   if (server.hasArg("app")) {  // ?app=<id>: open that app
     const bool ok = deckTestApp(server.arg("app"));
     sendJsonMessage(ok ? 200 : 404, ok, ok ? "Opened" : "No such app");
@@ -2837,6 +2952,11 @@ void initWebServer() {
   server.on("/api/pc/work", HTTP_POST, handlePcWork);
   server.on("/api/pc/stocks", HTTP_POST, []() { handlePcStocks(false); });
   server.on("/api/pc/stocks/chart", HTTP_POST, []() { handlePcStocks(true); });
+  server.on("/api/pc/flights", HTTP_POST, handlePcFlights);
+  server.on("/api/pc/flights/info", HTTP_POST, handlePcFlightInfo);
+  server.on("/api/pc/flights/photo", HTTP_POST, handlePcFlightPhotoDone, handlePcFlightPhotoUpload);
+  server.on("/api/pc/flights/logo", HTTP_POST, handlePcFlightPhotoDone, handlePcFlightPhotoUpload);
+  server.on("/api/pc/flights/map", HTTP_POST, handlePcRadarMapDone, handlePcRadarMapUpload);
   server.on("/api/pc/printers", HTTP_POST, handlePcPrinters);
   server.on("/api/pc/bench", HTTP_POST, handlePcBench);
   server.on("/api/pc/bench", HTTP_GET, handlePcBenchGet);

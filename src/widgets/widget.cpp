@@ -139,6 +139,9 @@ const Variant kWeatherVariants[] = {{"compacto", "Compact"}, {"detalle", "Detail
 // It follows "claude" from the PC companion (pc_metrics.h): its mood while you
 // work, and the hook events (waiting for you, turn done, failure) for a while.
 // compacto: the robot and one line. detalle: plus a second line under it.
+// One can also follow a single Claude Code session (widget::mascotForSession,
+// the AI app's crew view): its face is that session's state, its title the
+// session's name, and it wears a hat of its own (shape and colour from the name).
 namespace mascot {
 
 // Design grid (the C3 mascot): 130 x 141 units, origin top-left.
@@ -192,7 +195,73 @@ struct State {
   bool thinking = false;   // the title shows a spinner verb (kVerbs)
   uint16_t verb = 0;       // which one
   uint32_t verbAt = 0;     // and since when
+  bool sess = false;       // follows one session (sessName), not Claude's mood
+  char sessName[24] = "";
+  uint8_t hat = 0;         // Hat
+  uint32_t hatHex = kHatHex;
+  lv_obj_t* kit[8] = {};   // a character's pieces (kKits[hat]), in its order
 };
+
+// The hats: the usual one, then the crew's. Each from the two hat boxes (and
+// the antenna's tip as a pompom).
+enum Hat : uint8_t {
+  H_USUAL, H_TOPHAT, H_CAP, H_BOWLER, H_BEANIE,                     // a hat (the two hat boxes)
+  H_BUILDER, H_WIZARD, H_CHEF, H_DETECTIVE, H_PIRATE, H_KING, H_PARTY,  // characters (kKits)
+  H_COUNT
+};
+const uint32_t kHatColours[] = {0xA4B2E6, 0x5EEAD4, 0xFBBF24, 0xF472B6, 0x60A5FA, 0xA3E635, 0xFB923C};
+
+// A character's kit: a hat of several pieces and tools in its hands. A piece in
+// design units: on the robot, or in a hand (from that arm's top-left corner).
+// All are the robot's children: an arm's own would be clipped to the arm.
+// Colour 0 = the session's hat colour; ring = only an outline (a lens).
+enum At : uint8_t { AT_ROBOT, AT_LEFT, AT_RIGHT };
+struct Piece {
+  int16_t x, y, w, h;
+  uint8_t r;
+  uint32_t hex;
+  uint8_t at;
+  bool ring;
+};
+struct Kit {
+  const Piece* p;
+  uint8_t n;
+};
+constexpr uint32_t kWood = 0x92400E, kSteel = 0x9CA3AF, kGold = 0xFBBF24, kWhite = 0xF8FAFC, kRuby = 0xEF4444;
+constexpr int kHx = kCx, kHy = kHead;  // hat pieces from the head's top centre
+const Piece kBuilder[] = {  // hard hat; hammer and spanner
+    {kHx - 26, kHy - 24, 52, 24, 12, 0xFACC15, AT_ROBOT, false}, {kHx - 32, kHy - 6, 64, 6, 3, 0xFACC15, AT_ROBOT, false},
+    {kHx - 3, kHy - 25, 6, 20, 2, 0xEAB308, AT_ROBOT, false},
+    {3, -16, 4, 26, 1, kWood, AT_RIGHT, false}, {-3, -21, 16, 7, 1, kSteel, AT_RIGHT, false},
+    {3, -12, 4, 22, 1, kSteel, AT_LEFT, false}, {-1, -19, 12, 9, 3, kSteel, AT_LEFT, false}};
+const Piece kWizard[] = {  // pointed hat with a star; staff with an orb
+    {kHx - 30, kHy - 8, 60, 7, 3, 0, AT_ROBOT, false}, {kHx - 18, kHy - 22, 36, 15, 2, 0, AT_ROBOT, false},
+    {kHx - 12, kHy - 34, 24, 13, 2, 0, AT_ROBOT, false}, {kHx - 6, kHy - 46, 12, 13, 4, 0, AT_ROBOT, false},
+    {kHx - 3, kHy - 19, 6, 6, 1, 0xFDE047, AT_ROBOT, false},
+    {3, -40, 4, 60, 1, 0x78350F, AT_RIGHT, false}, {-1, -50, 12, 12, 6, 0x67E8F9, AT_RIGHT, false}};
+const Piece kChef[] = {  // toque; ladle
+    {kHx - 22, kHy - 38, 44, 26, 13, kWhite, AT_ROBOT, false}, {kHx - 18, kHy - 16, 36, 16, 2, kWhite, AT_ROBOT, false},
+    {3, -22, 4, 30, 1, kSteel, AT_RIGHT, false}, {-4, -29, 14, 10, 5, kSteel, AT_RIGHT, false}};
+const Piece kDetective[] = {  // deerstalker; magnifying glass
+    {kHx - 22, kHy - 24, 44, 24, 12, 0xA16207, AT_ROBOT, false}, {kHx - 30, kHy - 6, 60, 6, 3, 0xA16207, AT_ROBOT, false},
+    {3, -6, 4, 16, 1, kWood, AT_RIGHT, false}, {-7, -27, 22, 22, 11, 0xD1D5DB, AT_RIGHT, true}};
+const Piece kPirate[] = {  // bicorne with a skull; cutlass
+    {kHx - 34, kHy - 18, 68, 14, 7, 0x1F2937, AT_ROBOT, false}, {kHx - 20, kHy - 27, 40, 12, 6, 0x1F2937, AT_ROBOT, false},
+    {kHx - 3, kHy - 15, 6, 6, 3, kWhite, AT_ROBOT, false},
+    {4, -42, 4, 42, 1, 0xE5E7EB, AT_RIGHT, false}, {-2, -2, 16, 4, 1, kGold, AT_RIGHT, false}};
+const Piece kKing[] = {  // crown with a ruby; sceptre
+    {kHx - 24, kHy - 12, 48, 12, 1, kGold, AT_ROBOT, false}, {kHx - 24, kHy - 24, 10, 13, 1, kGold, AT_ROBOT, false},
+    {kHx - 5, kHy - 28, 10, 17, 1, kGold, AT_ROBOT, false}, {kHx + 14, kHy - 24, 10, 13, 1, kGold, AT_ROBOT, false},
+    {kHx - 3, kHy - 9, 6, 6, 3, kRuby, AT_ROBOT, false},
+    {3, -30, 4, 44, 1, kGold, AT_RIGHT, false}, {-1, -38, 12, 12, 6, kRuby, AT_RIGHT, false}};
+const Piece kParty[] = {  // party cone with a pompom; a balloon
+    {kHx - 16, kHy - 12, 32, 12, 2, 0, AT_ROBOT, false}, {kHx - 11, kHy - 23, 22, 12, 2, 0, AT_ROBOT, false},
+    {kHx - 6, kHy - 33, 12, 11, 2, 0, AT_ROBOT, false}, {kHx - 5, kHy - 41, 10, 10, 5, 0xFDE047, AT_ROBOT, false},
+    {4, -30, 2, 32, 1, 0xD1D5DB, AT_LEFT, false}, {-6, -54, 22, 26, 11, kRuby, AT_LEFT, false}};
+#define KIT(a) {a, (uint8_t)(sizeof(a) / sizeof(a[0]))}
+const Kit kKits[H_COUNT] = {{}, {}, {}, {}, {}, KIT(kBuilder), KIT(kWizard), KIT(kChef),
+                            KIT(kDetective), KIT(kPirate), KIT(kKing), KIT(kParty)};
+#undef KIT
 
 // What it says when a tool fails: comic swearing, a new one every 450 ms.
 const char* const kCurses[] = {"#@$%&!", "%&#@!!", "@#$%!*", "&%$#@!", "*#@&%!", "$%@#!!"};
@@ -387,10 +456,46 @@ void* create(lv_obj_t* t, const char* variant, const char*) {
 void layout(State* s) {
   lv_obj_set_size(s->robot, (int)lroundf(kW * s->u), (int)lroundf(kH * s->u));
   lv_obj_t* r = s->robot;
-  put(s, lv_obj_get_child(r, 0), kCx - 12, kHead - 33, 24, 10);  // hat, top step
-  put(s, lv_obj_get_child(r, 1), kCx - 24, kHead - 23, 48, 12);  // hat, brim
-  put(s, lv_obj_get_child(r, 2), kCx - 1, kHead - 47, 3, 14);    // antenna stem
-  put(s, lv_obj_get_child(r, 3), kCx - 5, kHead - 58, 10, 10, 5);  // antenna tip
+  lv_obj_t *top = lv_obj_get_child(r, 0), *brim = lv_obj_get_child(r, 1), *stem = lv_obj_get_child(r, 2),
+           *tip = lv_obj_get_child(r, 3);
+  for (lv_obj_t* o : {top, brim, tip}) lv_obj_set_style_bg_color(o, lv_color_hex(s->hatHex), 0);
+  const Kit& kit = kKits[s->hat];
+  show(top, !kit.n);  // a character wears its kit instead
+  show(brim, !kit.n);
+  show(stem, s->hat == H_USUAL);
+  show(tip, s->hat == H_USUAL || s->hat == H_BEANIE);
+  for (uint8_t i = 0; i < kit.n && s->kit[i]; i++) {
+    const Piece& pc = kit.p[i];
+    const int ox = pc.at == AT_LEFT ? kCx - 65 : pc.at == AT_RIGHT ? kCx + 55 : 0;  // the arms' corners (below)
+    const int oy = pc.at == AT_ROBOT ? 0 : kHead + 22;
+    put(s, s->kit[i], ox + pc.x, oy + pc.y, pc.w, pc.h, pc.r);
+    if (pc.ring) lv_obj_set_style_border_width(s->kit[i], std::max(1, (int)lroundf(3 * s->u)), 0);
+  }
+  switch (s->hat) {
+    case H_TOPHAT:  // tall, narrow brim
+      put(s, top, kCx - 16, kHead - 46, 32, 32, 2);
+      put(s, brim, kCx - 28, kHead - 16, 56, 7, 3);
+      break;
+    case H_CAP:  // a dome and the visor out to one side
+      put(s, top, kCx - 24, kHead - 22, 48, 22, 11);
+      put(s, brim, kCx + 8, kHead - 7, 34, 7, 3);
+      break;
+    case H_BOWLER:  // round crown, wide brim
+      put(s, top, kCx - 18, kHead - 28, 36, 24, 12);
+      put(s, brim, kCx - 32, kHead - 8, 64, 8, 4);
+      break;
+    case H_BEANIE:  // woolly dome, turned-up band, pompom
+      put(s, top, kCx - 27, kHead - 26, 54, 26, 13);
+      put(s, brim, kCx - 29, kHead - 9, 58, 10, 4);
+      put(s, tip, kCx - 7, kHead - 37, 14, 14, 7);
+      break;
+    default:  // the usual: a stepped hat and the antenna
+      put(s, top, kCx - 12, kHead - 33, 24, 10);  // hat, top step
+      put(s, brim, kCx - 24, kHead - 23, 48, 12);  // hat, brim
+      put(s, stem, kCx - 1, kHead - 47, 3, 14);    // antenna stem
+      put(s, tip, kCx - 5, kHead - 58, 10, 10, 5);  // antenna tip
+      break;
+  }
   put(s, lv_obj_get_child(r, 4), kCx - 55, kHead, 110, 65);      // body
   put(s, lv_obj_get_child(r, 5), kCx - 65, kHead + 22, 10, 18);  // ears
   put(s, lv_obj_get_child(r, 6), kCx + 55, kHead + 22, 10, 18);
@@ -496,6 +601,45 @@ void caption(lv_obj_t* l, const char* text, bool pill, uint32_t bg, uint32_t fg)
   }
 }
 
+bool finish(State* s, uint32_t now, Face face, const char* title, const char* sub, bool pill, uint32_t bg,
+            uint32_t fg, const char* line, bool failing, const char* dots);
+
+// One session's mascot: its face is the session's state.
+bool updateSession(State* s, const ClaudeLive& c, bool online, uint32_t now) {
+  const ClaudeSession* ss = nullptr;
+  for (int i = 0; online && i < c.sessionCount && !ss; i++)
+    if (!strcmp(c.sessions[i].name, s->sessName)) ss = &c.sessions[i];
+  Face face = F_SLEEP;
+  const char* sub = "Closed";
+  bool pill = false;
+  uint32_t bg = 0, fg = 0;
+  char dots[4] = "";
+  const char* line = nullptr;
+  s->working = false;
+  if (ss) {
+    switch (ss->state) {
+      case 'i':  // waiting for you: eyes up, the name on yellow
+        face = F_LOOK, pill = true, bg = 0xFACC15, fg = 0x000000;
+        sub = ss->detail[0] ? ss->detail : "Waiting for you";
+        break;
+      case 'w': {  // working: it walks, and what it runs is its line (a bubble
+                   // would cover a mascot this small)
+        face = F_NORMAL;
+        s->working = true;
+        const char* colon = strstr(ss->detail, ": ");
+        sub = !ss->detail[0] ? "Working" : colon && colon[2] ? colon + 2 : ss->detail;
+        break;
+      }
+      case 'd': face = F_HAPPY, sub = "Done"; break;
+      default: face = F_SLEEP, sub = "Idle"; break;
+    }
+  }
+  s->asleep = face == F_SLEEP;
+  s->shownSeq = 0;
+  s->thinking = false;
+  return finish(s, now, face, s->sessName, sub, pill, bg, fg, line, false, dots);
+}
+
 bool update(void* p) {
   State* s = (State*)p;
   if (!s || !s->w) return false;
@@ -509,6 +653,7 @@ bool update(void* p) {
   const char *title = "Hi Alejo!", *sub = "";
   uint32_t bg = 0, fg = 0;
   bool pill = false;
+  if (s->sess) return updateSession(s, c, online, now);
   if (event) {
     pill = true;
     title = c.evTxt[0] ? c.evTxt : c.ev;
@@ -562,6 +707,12 @@ bool update(void* p) {
     }
   }
   if (line && sub == c.status) sub = "";  // the bubble says it already
+  return finish(s, now, face, title, sub, pill, bg, fg, line, failing, dots);
+}
+
+// The common end: a tap reaction over it, blinking, the legs, and what changed.
+bool finish(State* s, uint32_t now, Face face, const char* title, const char* sub, bool pill, uint32_t bg,
+            uint32_t fg, const char* line, bool failing, const char* dots) {
 
   // A tap reaction covers the mood for a moment
   if (s->react.until) {
@@ -588,7 +739,7 @@ bool update(void* p) {
   const bool dotted = line == dots;
   bool changed = say(s, line, failing) && !(dotted && s->dotted);
   s->dotted = dotted;
-  if (now - s->lastFrame >= kFrameMs) {
+  if (now - s->lastFrame >= kFrameMs && (!s->sess || s->working)) {  // a session's mascot walks only while it works
     s->lastFrame = now;
     s->frame ^= 1;
     drawLegs(s);
@@ -630,7 +781,7 @@ void resize(void* p, int w, int h) {
   if (right - left < 76) left = std::max(0, right - 76);
   s->sayMaxW = std::min(right - left, 160) - 2 * 6 - 2 * 2;  // less its padding and border
   lv_obj_set_pos(s->bubble, left, -2);
-  s->robotExt = std::max(0, right - rw) + kTail + 4;
+  s->robotExt = std::max(std::max(0, right - rw) + kTail + 4, (int)lroundf(12 * s->u));  // a kit's tools reach out
   lv_obj_refresh_ext_draw_size(s->robot);
   lv_label_set_text(s->say, "");  // re-fit on the next update
 }
@@ -785,6 +936,33 @@ void tap(void* p) {
 }
 
 const Variant kVariants[] = {{"compacto", "Compact"}, {"detalle", "Detail"}};
+
+// A session's mascot: the detailed one, bound to the session's name, its hat
+// from the name (the same session keeps it).
+void* forSession(lv_obj_t* tile, const char* name) {
+  State* s = (State*)create(tile, "detalle", "");
+  if (!s) return nullptr;
+  s->sess = true;
+  strlcpy(s->sessName, name, sizeof(s->sessName));
+  uint32_t h = 2166136261u;
+  for (const char* q = name; *q; q++) h = (h ^ (uint8_t)*q) * 16777619u;
+  s->hat = 1 + h % (H_COUNT - 1);  // never the usual one: it is the main mascot's
+  s->hatHex = kHatColours[(h / H_COUNT) % (sizeof(kHatColours) / sizeof(kHatColours[0]))];
+  // A character's pieces: its hat, and its tools by the arms
+  const Kit& kit = kKits[s->hat];
+  for (uint8_t i = 0; i < kit.n && i < sizeof(s->kit) / sizeof(s->kit[0]); i++) {
+    const Piece& pc = kit.p[i];
+    lv_obj_t* o = box(s->robot, pc.hex ? pc.hex : s->hatHex);
+    if (pc.ring) {
+      lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
+      lv_obj_set_style_border_color(o, lv_color_hex(pc.hex), 0);
+      lv_obj_set_style_border_opa(o, LV_OPA_COVER, 0);
+    }
+    s->kit[i] = o;
+  }
+  lv_obj_move_foreground(s->bubble);  // the speech bubble stays over the hat
+  return s;
+}
 
 }  // namespace mascot
 
@@ -1552,6 +1730,8 @@ const Def* const kWidgets[] = {&kWeather, &kMascot, &kQuota, &kGitlab, &kJira, &
 constexpr size_t kCount = sizeof(kWidgets) / sizeof(kWidgets[0]);
 
 }  // namespace
+
+void* mascotForSession(lv_obj_t* box, const char* session) { return mascot::forSession(box, session); }
 
 const Def* find(const char* id) {
   for (const Def* d : kWidgets)

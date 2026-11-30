@@ -7,6 +7,9 @@
 
 namespace app {
 extern const Def kIa;
+// Bench hook (POST /api/deck/tap?ia=list|crew): the AI app's view, as its chip
+// would set it. False when the app is not open.
+bool iaTestView(bool crew);
 }
 
 #endif  // APP_IA_H

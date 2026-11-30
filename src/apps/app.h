@@ -20,7 +20,7 @@ struct Def {
   const char* id;    // used in deck.json: "app": "radar"
   const char* name;  // header title and default tile label
   const char* icon;  // default tile icon, "mdi:<name>"
-  bool ready;        // false: shows "Coming soon"
+  bool ready;        // false: not written yet, "Coming soon" in the "+" picker
   // Build the view in `body` (w x h, below the header). Called once per open.
   void (*open)(lv_obj_t* body, int w, int h);
   // Every loop while open (optional): refresh data, animate.

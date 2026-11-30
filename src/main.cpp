@@ -20,6 +20,7 @@
 #include "hardware/deck_sd.h"
 #include "core/companion_settings.h"
 #include "services/flight_service.h"
+#include "services/radar_map.h"
 #include "services/weather_service.h"
 
 // Loop-task watchdog: an indefinite block in loop() panics after
@@ -90,6 +91,8 @@ void loop() {
   handleWiFi();
   handleWebServer();
   pcMetricsHandle();
+  flights::tick();  // asks the PC agent for the radar's planes while it is shown
+  radarmap::tick();  // ...and for its map, when it was not there yet
   powerTick();  // on battery without WiFi: deep sleep
 
   // Finish boot/connect transitions.

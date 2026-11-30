@@ -1538,7 +1538,9 @@ void ledEventsTick() {
     LedFxSettings fx = ledFxSettings;
     fx.effect = LED_FX_RADAR;
     fx.intensity = 77;  // a trail of ~80 degrees, as the screen's 70 plus the glow
-    ledSetPageFx(&fx, 0x34F5A0);  // the radar's phosphor green
+    // The radar's neon green as the strip shows it: the screen's 0x34F5A0 has
+    // enough blue that a WS2812 turns it turquoise, so the LED gets almost none.
+    ledSetPageFx(&fx, 0x12FF2A);
   } else if (pd && pd->ledOwn) {
     LedFxSettings fx = ledFxSettings;
     fx.effect = pd->ledFx;

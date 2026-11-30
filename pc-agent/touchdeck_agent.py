@@ -15,6 +15,8 @@ Feeds the CompaDeck (Guition JC3248W535) from this PC over WiFi:
     Runs on macOS and Linux too (Now playing / PC control: Windows only).
   * Stock quotes for the Stocks app (td_stocks.py): the symbols pinned on the
     settings page, from Yahoo Finance (only the symbols are sent there).
+  * Air traffic for the Radar app (td_radar.py): adsb.lol / adsb.fi, fetched
+    and parsed here while the deck's radar is on screen (it asks for it).
 
 Usage
 -----
@@ -716,6 +718,18 @@ def start_stocks(target, pc_id, pc_name, verbose):
         return None
 
 
+def start_radar(target, pc_id, verbose):
+    """Air traffic for the Radar app (td_radar.py): idle until the deck asks."""
+    try:
+        import td_radar
+        radar = td_radar.Radar(target.get, pc_id, verbose)
+        radar.start()
+        return radar
+    except Exception as e:
+        print("radar off: %s" % e, flush=True)
+        return None
+
+
 def start_bambu(target, pc_id, pc_name, verbose):
     """Bambu printers through Bambu Cloud (td_bambu.py, signed in on the settings
     page). Runs signed out too: the page signs in and picks the printers."""
@@ -955,6 +969,7 @@ def main():
     awake = start_awake()
     bambu = start_bambu(target, pc_id, pc_name, args.verbose)
     stocks = start_stocks(target, pc_id, pc_name, args.verbose)
+    radar = start_radar(target, pc_id, args.verbose)
     start_agy(args.verbose)
     portal = start_portal(args.portal_port, worker, args.host, target, pc_name, awake, bambu, stocks)
     # Taps on the deck's Work rows open their MR / ticket / pipeline here; a
@@ -967,6 +982,10 @@ def main():
         handlers["awake_toggle"] = awake.command
     if stocks:
         handlers["stock:"] = stocks.command  # a chart for the Stocks app
+    if radar:
+        handlers["radar:"] = radar.command  # the Radar app's planes, fetched here
+        handlers["flight:"] = radar.card_command  # its flight card: route, model, photo
+        handlers["radarmap:"] = radar.map_command  # the map behind its disc
     # The deck's Settings app: this agent's settings page, the deck's own portal.
     handlers["open_agent"] = opener(lambda: portal.url if portal else None)
     handlers["open_deck"] = opener(

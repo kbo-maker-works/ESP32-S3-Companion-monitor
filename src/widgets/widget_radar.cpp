@@ -29,7 +29,8 @@ constexpr int ANG = 1024;          // angle units per turn
 constexpr int TRAIL = ANG * 70 / 360;
 constexpr uint16_t OUT = 0xFFFF;
 constexpr uint32_t GREEN = 0x34F5A0, DISC = 0x021410, DIM = 0x3E8A6A;
-constexpr uint32_t KIND_COL[3] = {0x7DFFC8, 0xFF5A5A, 0x58A6FF};  // commercial, military, cargo
+constexpr uint32_t KIND_COL[3] = {0x7DFFC8, 0xFFA040, 0x58A6FF};  // commercial, military, cargo (as the app)
+constexpr uint32_t EMERG = 0xFF3B3B;                               // squawking 7500 / 7600 / 7700
 
 struct State {
   lv_obj_t* tile = nullptr;
@@ -207,7 +208,9 @@ void drawFrame(State* s, uint32_t now) {
     if (((ang - s->prevSweep) & (ANG - 1)) <= span) s->litAt[i] = now;
     float b = s->litAt[i] ? 1.0f - (now - s->litAt[i]) / (float)(SWEEP_MS - 300) : 0.0f;
     if (b < 0.18f) b = 0.18f;
-    const uint32_t col = KIND_COL[p.kind % 3];
+    const bool em = flights::emergency(p);
+    const uint32_t col = em ? EMERG : KIND_COL[p.kind % 3];
+    if (em && (now / 400) % 2 == 0) b = 1.0f;  // blinks, whatever the sweep
     const int hr = big ? 2 : 1;
     fillRect(s, x - hr - 3, y - hr - 3, 2 * hr + 7, 2 * hr + 7, col, (uint8_t)(50 * b));
     fillRect(s, x - hr, y - hr, 2 * hr + 1, 2 * hr + 1, col, (uint8_t)(255 * b));

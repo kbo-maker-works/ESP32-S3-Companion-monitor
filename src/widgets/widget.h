@@ -52,6 +52,9 @@ struct Def {
 const Def* find(const char* id);
 size_t count();
 const Def* get(size_t i);
+// The mascot following one Claude Code session (the AI app's crew view), with
+// a hat of its own; update / resize / destroy / tap through find("mascota").
+void* mascotForSession(lv_obj_t* box, const char* session);
 // The variant id if the widget has it, else the default one.
 const char* variantOr(const Def* d, const char* variant);
 

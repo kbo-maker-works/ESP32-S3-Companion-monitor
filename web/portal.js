@@ -1282,7 +1282,7 @@
         let data,
           files = [];
         for (let offset = 0; offset < s.loaded; offset += 24) {
-          data = await wallApi("walls?o=" + o + "&offset=" + offset + "&limit=24");
+          data = await wallApi("walls?o=" + o + "&offset=" + offset + "&limit=24&order=new"); // the latest uploads first
           if (view !== wallView) return;
           files.push(...data.files);
           if (offset + 24 >= data.count) break;
