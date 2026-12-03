@@ -217,6 +217,10 @@ export function AtlassianPage({ state, form, set, onTest, testing, results }: {
         <div className={jira.enabled ? "" : "is-off"}>
           <h3 className="sub-title">Filters <span className="muted small">each one a section of the Work app, with its count and first tickets, and a tile (Jira filter 1, 2…)</span></h3>
           <ColumnsEditor cols={jira.columns} set={(columns) => setJira({ columns })} />
+          <div className="sprint-only">
+            <Switch label="Active sprint only" checked={jira.sprint} onChange={(sprint) => setJira({ sprint })} />
+            <span className="muted small">Every filter keeps only the tickets of the open sprint, not the backlog. Boards without sprints (Kanban) show nothing.</span>
+          </div>
           <div className="grid sub-grid">
             <Field label="Poll every" hint="Seconds, 60 or more.">
               {(id) => (

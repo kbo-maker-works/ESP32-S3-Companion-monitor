@@ -2,7 +2,7 @@
 // companion's place, at the radar's scale, already coloured as a night chart)
 // made by the radar's PC agent (pc-agent/td_radar_map.py) and only drawn here.
 //
-// The app wants the map for its disc (side, scale); this loads it from the
+// The app (or the radar widget) wants the map for its disc (side, scale); this loads it from the
 // microSD (SD_ROOT/mapas/<key>.jpg, key = place + radius + disc) or asks the
 // agent with the signed command "radarmap:<key>:<lat>:<lon>:<side>:<px per km>",
 // which answers with the JPEG:
@@ -32,6 +32,11 @@ void tick();
 void askResult(bool ok);
 // side x side RGB888, row by row; nullptr while there is none.
 const uint8_t* rgb();
+// The map held now is for this disc (the radar widget shares the module with
+// the app: one map at a time, the app's while it is open).
+bool matches(int side, float pxPerKm);
+// Let go of the map if it is this disc's (a widget going away).
+void release(int side, float pxPerKm);
 // Bumps when the picture changes.
 uint32_t seq();
 

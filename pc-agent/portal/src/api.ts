@@ -17,6 +17,7 @@ export type AtlassianConfig = { url: string; email: string; token_set: boolean }
 export type JiraConfig = {
   enabled: boolean;
   columns?: Column[];
+  sprint?: boolean;
   every_s?: number;
 };
 
@@ -108,6 +109,7 @@ export type AtlassianForm = { url: string; email: string; token: string; clear_t
 export type JiraForm = {
   enabled: boolean;
   columns: Column[];
+  sprint: boolean;
   every_s: number | null;
 };
 
@@ -205,6 +207,7 @@ export function toForm(s: State): Form {
     jira: {
       enabled: j.enabled,
       columns: (j.columns ?? []).map((c) => ({ ...c })),
+      sprint: !!j.sprint,
       every_s: j.every_s ?? null,
     },
     confluence: { enabled: s.config.confluence.enabled },

@@ -195,7 +195,7 @@ WhenDef printerWhen(const PageDef& p) {
 }
 
 bool whenWanted(const PageDef& p) {
-  return whenWanted(p.when, String()) && whenWanted(printerWhen(p), String());
+  return whenWanted(p.when, p.pc) && whenWanted(printerWhen(p), String());
 }
 
 void whenWatch(const WhenDef& w, const String& pcId, std::vector<WhenPc>& pcs) {
@@ -216,7 +216,7 @@ void whenWatch(const WhenDef& w, const String& pcId, std::vector<WhenPc>& pcs) {
 void whenCollect() {
   std::vector<WhenPc> pcs;
   for (const PageDef& pd : s_cfg.pages) {
-    whenWatch(pd.when, String(), pcs);
+    whenWatch(pd.when, pd.pc, pcs);
     whenWatch(printerWhen(pd), String(), pcs);
     for (const TileDef& t : pd.tiles) whenWatch(t.when, tilePcId(t), pcs);
   }

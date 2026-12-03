@@ -1406,10 +1406,10 @@ const char* deviceIcon(char kind) {
     case 'k': return "mdi:keyboard";
     case 'm': return "mdi:mouse";
     case 't': return "mdi:gesture-tap";
-    case 'h': return "mdi:headphones";
-    // MDI has no earbuds case and its earbuds read as the buds themselves: the
-    // case shape from the Reicon pack when it is installed on the card.
-    case 'c': return iconCodepoint("reicon:earbuds-case-filled") ? "reicon:earbuds-case-filled" : "mdi:earbuds";
+    // Swapped on purpose: the buds show the case shape (Reicon pack when it is
+    // installed on the card, else MDI earbuds) and the case the headphones.
+    case 'h': return iconCodepoint("reicon:earbuds-case-filled") ? "reicon:earbuds-case-filled" : "mdi:earbuds";
+    case 'c': return "mdi:headphones";
     case 'g': return "mdi:gamepad-variant";
     case 's': return "mdi:speaker";
     case 'p': return "mdi:cellphone";

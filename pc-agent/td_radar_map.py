@@ -50,6 +50,9 @@ RAMP = [
 ]
 
 
+ROAD = 90  # the base map's roads, and lighter
+
+
 def colour(v):
     for (l0, c0), (l1, c1) in zip(RAMP, RAMP[1:]):
         if v <= l1:
@@ -170,18 +173,25 @@ def make(lat, lon, side, px_per_km):
         return t[int(y) - ty * TILE][int(x) - tx * TILE]
 
     # Luminance, a few samples per picture pixel
-    sub = max(1, min(4, round(f)))  # enough samples that thin roads are not lost
+    sub = max(1, min(6, round(f)))  # enough samples that thin roads are not lost
     lum = [0.0] * (side * side)
     c = (side - 1) / 2.0
     for j in range(side):
         for i in range(side):
-            acc = 0.0
+            acc = top = 0.0
             for sj in range(sub):
                 for si in range(sub):
                     x = cx + (i - c + (si + 0.5) / sub - 0.5) * f
                     y = cy + (j - c + (sj + 0.5) / sub - 0.5) * f
-                    acc += at(x, y)
-            lum[j * side + i] = acc / (sub * sub)
+                    v = at(x, y)
+                    acc += v
+                    top = max(top, v)
+            v = acc / (sub * sub)
+            # Shrunk a lot (a small disc, a wide radius) a road is a sliver of the
+            # pixel and averages away into the land: let the road it crosses show
+            if f >= 3 and top >= ROAD:
+                v = max(v, 0.6 * top + 0.4 * v)
+            lum[j * side + i] = v
     return encode_jpeg(side, [colour(v) for v in lum])
 
 

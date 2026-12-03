@@ -28,6 +28,7 @@ touchdeck_agent.py starts it when ~/.touchdeck/work.json exists.
     "columns": [                               # the filters (optional, see DEFAULT_COLUMNS): each one
       {"label": "TO DO", "jql": "assignee = currentUser() AND statusCategory = \\"To Do\\"", "color": "#E6E9EE"}
     ],                                         # is a section on the deck with its count and tickets
+    "sprint": true,                            # optional: every filter only within the open sprints
     "every_s": 120
   },
   "confluence": {"enabled": true},             # only checked for now (Test on the settings page)
@@ -70,6 +71,17 @@ DEFAULT_COLUMNS = [
     {"label": "DONE", "jql": "assignee = currentUser() AND statusCategory = Done AND updated >= -14d",
      "color": "#3FB950"},
 ]
+
+
+ORDER_BY = re.compile(r"\s+ORDER\s+BY\s", re.I)
+
+
+def in_sprint(jql):
+    """The filter limited to the open sprints (the board's active sprint), its
+    ORDER BY kept at the end."""
+    m = ORDER_BY.search(jql)
+    head, tail = (jql[:m.start()], jql[m.start():]) if m else (jql, "")
+    return "(%s) AND sprint in openSprints()%s" % (head.strip(), tail)
 
 
 def clip(text, max_bytes):
@@ -409,6 +421,7 @@ class Jira:
         self.api = AtlassianApi(site, "jira")
         self.cloud = self.api.cloud
         self.columns = cfg.get("columns") or DEFAULT_COLUMNS
+        self.sprint = bool(cfg.get("sprint"))
         self.every = max(60, int(cfg.get("every_s") or 120))
         self.me = None
 
@@ -430,9 +443,10 @@ class Jira:
         # One section per filter: its count, its colour and its first tickets.
         cols, sent, links = [], 0, {}
         for c in self.columns[:MAX_COLS]:
+            jql = in_sprint(c["jql"]) if self.sprint else c["jql"]
             tickets = []
             room = min(MAX_COL_TICKETS, MAX_TICKETS - sent)
-            for issue in self.search(c["jql"], room) if room > 0 else []:
+            for issue in self.search(jql, room) if room > 0 else []:
                 f = issue.get("fields") or {}
                 status = f.get("status") or {}
                 tone = TONE_BY_CATEGORY.get((status.get("statusCategory") or {}).get("key"), "dim")
@@ -440,7 +454,7 @@ class Jira:
                 tickets.append([clip(issue.get("key"), MAX_KEY), clip(f.get("summary"), MAX_TITLE),
                                 clip((status.get("name") or "").upper(), MAX_TEXT), tone, link(links, url)])
             sent += len(tickets)
-            cols.append([clip(c.get("label"), MAX_LABEL), self.count(c["jql"]), c.get("color") or "#E6E9EE", tickets])
+            cols.append([clip(c.get("label"), MAX_LABEL), self.count(jql), c.get("color") or "#E6E9EE", tickets])
         return {"cols": cols, "_links": links}
 
 

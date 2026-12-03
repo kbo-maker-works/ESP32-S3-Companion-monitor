@@ -364,6 +364,16 @@
         .map((o) => opt(o[0], o[1], k === o[0]))
         .join("") +
       "</select></div>";
+    // Which PC: one of them (a page for each machine), or whichever is active
+    if (k === "pc-on" || k === "pc-off") {
+      const act = pcs.find((x) => x.active);
+      h +=
+        '<div class="field"><label class="field-label">PC</label><select id="dkPPc">' +
+        opt("", "Active PC" + (act ? " (" + act.name + ")" : ""), !p.pc) +
+        pcs.map((x) => opt(x.id, x.name + (x.online ? "" : " (offline)"), x.id === p.pc)).join("") +
+        (p.pc && !pcs.some((x) => x.id === p.pc) ? opt(p.pc, "Unknown PC", true) : "") +
+        "</select></div>";
+    }
     h += "</div>";
     if (k || p.printer)
       h +=
@@ -1571,8 +1581,10 @@
       '<div class="dk-row" style="margin-bottom:12px"><span class="field-label" style="margin:0">Preview</span>' +
       ks
         .map((k) => {
-          const pc = pcs.find((x) => x.id === k.slice(3)) || (k === "pc:" && pcs[0]);
-          const nm = pc ? pc.name : "PC",
+          // A tile without its own "pc" follows the active PC: say so, it is not pcs[0]
+          const own = k !== "pc:",
+            pc = own ? pcs.find((x) => x.id === k.slice(3)) : pcs.find((x) => x.active);
+          const nm = own ? (pc ? pc.name : "PC") : "Active PC" + (pc ? " (" + pc.name + ")" : ""),
             on = pv[k] !== false;
           return (
             '<span class="dk-tsub" style="margin:0 0 0 8px">' +
@@ -2386,7 +2398,7 @@
     $("dkPDup").title = $("dkPDup").disabled ? "The deck holds at most " + MAX_PAGES + " pages" : "";
     $("dkPDup").onclick = () => {
       const copy = JSON.parse(JSON.stringify(p));
-      ["group", "when", "auto", "printer", "home"].forEach((k) => delete copy[k]);
+      ["group", "when", "pc", "auto", "printer", "home"].forEach((k) => delete copy[k]);
       copy.id = "p" + Date.now().toString(36);
       copy.name = (p.name || p.id) + " copy";
       let end = cur + 1;
@@ -2669,11 +2681,19 @@
       const v = e.target.value;
       if (!v) {
         delete p.when;
+        delete p.pc;
         if (!p.printer) delete p.auto;
       } else p.when = v;
       setDirty(true);
       renderPage();
     };
+    if ($("dkPPc"))
+      $("dkPPc").onchange = (e) => {
+        if (e.target.value) p.pc = e.target.value;
+        else delete p.pc;
+        setDirty(true);
+        renderPage();
+      };
     if ($("dkPAuto"))
       $("dkPAuto").onchange = (e) => {
         if (e.target.checked) p.auto = true;

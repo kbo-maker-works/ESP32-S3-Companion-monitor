@@ -7,10 +7,13 @@
 // which light up as the beam passes and fade over a turn. It animates and
 // keeps the flight data coming only while its tile is on screen, and lets go
 // of its pictures while an app is open (the Radar app needs ~580 KB).
+// From MAP_MIN_SIDE up the disc has the app's map behind it (services/radar_map:
+// made by the PC agent for this disc's size and scale, kept on the SD card).
 #include "widgets/widget.h"
 #include "ui/deck_ui_int.h"
 #include "core/companion_settings.h"
 #include "services/flight_service.h"
+#include "services/radar_map.h"
 #include <math.h>
 
 namespace widget {
@@ -23,6 +26,7 @@ using flights::Snapshot;
 constexpr int GLOW = 3;
 constexpr int MAX_SIDE = 208;      // canvas side cap: 2 x 173 KB of PSRAM plus the angle table
 constexpr int MIN_SIDE = 48;
+constexpr int MAP_MIN_SIDE = 96;   // smaller, a map would only be noise
 constexpr uint32_t FRAME_MS = 50;  // 20 fps
 constexpr uint32_t SWEEP_MS = LED_RADAR_SWEEP_MS;
 constexpr int ANG = 1024;          // angle units per turn
@@ -47,6 +51,9 @@ struct State {
   uint8_t km = 0;
   uint32_t buildTry = 0;        // last attempt to rebuild after an app (no retry storm)
   bool holding = false;         // holds the flight data (flights::HOLD_WIDGET)
+  float ppk = 0;                // the map it asked for: px per km (0 = none)
+  float mapLat = 0, mapLon = 0;  // ...and for where
+  uint32_t mapSeq = 0, mapCheckAt = 0;
 };
 
 int s_holders = 0;  // radar widgets on screen
@@ -107,6 +114,8 @@ void ring(State* s, int rr, uint8_t a) {
 }
 
 void freeBuffers(State* s) {
+  if (s->ppk) radarmap::release(s->side, s->ppk);  // its map, unless the app took the module
+  s->ppk = 0;
   if (s->canvas) {
     lv_obj_delete(s->canvas);
     s->canvas = nullptr;
@@ -117,6 +126,44 @@ void freeBuffers(State* s) {
   s->base = s->px = nullptr;
   s->lut = nullptr;
   s->side = 0;
+}
+
+// The map for this disc at planeXY's scale, when it is big enough for one.
+void wantMap(State* s) {
+  if (s->side < MAP_MIN_SIDE) return;
+  const companion::Place pl = companion::place();
+  s->ppk = (s->r - 4) / (float)pl.radarKm;
+  s->mapLat = pl.lat;
+  s->mapLon = pl.lon;
+  radarmap::want(s->side, s->ppk);
+}
+
+// The parts that never move: the disc (its map when there is one), edge glow,
+// rings, cross, centre.
+void paintBase(State* s) {
+  const int side = s->side, R = s->r, C = s->c;
+  const uint8_t* m = s->ppk && radarmap::matches(side, s->ppk) ? radarmap::rgb() : nullptr;
+  s->mapSeq = radarmap::seq();
+  for (int j = 0; j < side; j++)
+    for (int i = 0; i < side; i++) {
+      const int dx = i - C, dy = j - C, d2 = dx * dx + dy * dy;
+      uint32_t& p = s->base[j * side + i];
+      if (d2 > R * R) p = 0;
+      else if (m) {  // opaque: the frosted page would dull it
+        const uint8_t* q = m + (j * side + i) * 3;
+        p = argb((uint32_t)q[0] << 16 | q[1] << 8 | q[2], 255);
+      } else {
+        p = argb(DISC, 235);
+      }
+      const float e = fabsf(sqrtf((float)d2) - R);
+      if (e < GLOW) blend(p, GREEN, (uint8_t)(e < 1 ? 230 : 120 / (e * e)));
+    }
+  ring(s, R / 3, 70);
+  ring(s, 2 * R / 3, 70);
+  line(s, s->base, C - R + 2, C, C + R - 2, C, GREEN, 40);
+  line(s, s->base, C, C - R + 2, C, C + R - 2, GREEN, 40);
+  for (int j = -1; j <= 1; j++)
+    for (int i = -1; i <= 1; i++) blendAt(s, s->base, C + i, C + j, GREEN, 255);
 }
 
 // The disc for a canvas side: angle table and base picture.
@@ -134,6 +181,7 @@ bool build(State* s, int side) {
   s->c = side / 2;
   s->r = s->c - GLOW;
   const int R = s->r, C = s->c;
+  s->ppk = 0;
   for (int j = 0; j < side; j++)
     for (int i = 0; i < side; i++) {
       const int dx = i - C, dy = j - C, d2 = dx * dx + dy * dy;
@@ -144,17 +192,9 @@ bool build(State* s, int side) {
         v = (uint16_t)(a / (2 * PI) * ANG) % ANG;
       }
       s->lut[j * side + i] = v;
-      uint32_t& p = s->base[j * side + i];
-      p = d2 <= R * R ? argb(DISC, 235) : 0;
-      const float e = fabsf(sqrtf((float)d2) - R);
-      if (e < GLOW) blend(p, GREEN, (uint8_t)(e < 1 ? 230 : 120 / (e * e)));
     }
-  ring(s, R / 3, 70);
-  ring(s, 2 * R / 3, 70);
-  line(s, s->base, C - R + 2, C, C + R - 2, C, GREEN, 40);
-  line(s, s->base, C, C - R + 2, C, C + R - 2, GREEN, 40);
-  for (int j = -1; j <= 1; j++)
-    for (int i = -1; i <= 1; i++) blendAt(s, s->base, C + i, C + j, GREEN, 255);
+  wantMap(s);
+  paintBase(s);
   memcpy(s->px, s->base, n * 4);
   s->canvas = lv_canvas_create(s->tile);
   lv_canvas_set_buffer(s->canvas, s->px, side, side, LV_COLOR_FORMAT_ARGB8888);
@@ -284,6 +324,14 @@ bool update(void* p) {
   hold(s, seen);
   if (!seen) return false;
   const uint32_t now = millis();
+  // Its map: again when the place or the radius changes; the disc anew when one arrives
+  if (now - s->mapCheckAt >= 1000 && s->side >= MAP_MIN_SIDE) {
+    s->mapCheckAt = now;
+    const companion::Place pl = companion::place();
+    if (fabsf((s->r - 4) / (float)pl.radarKm - s->ppk) > 0.001f || pl.lat != s->mapLat || pl.lon != s->mapLon)
+      wantMap(s);
+    if (radarmap::seq() != s->mapSeq) paintBase(s);
+  }
   if (now - s->frameAt < FRAME_MS) return false;
   s->frameAt = now;
   // New data: a plane keeps its glow by callsign, not by its place in the list

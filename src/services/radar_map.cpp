@@ -31,7 +31,7 @@ String path(const char* key) { return String(DIR) + "/" + key + ".jpg"; }
 // FNV-1a over what makes the picture: place, radius, disc.
 void makeKey(char* out, const companion::Place& pl, int side, float ppk) {
   char b[64];
-  snprintf(b, sizeof(b), "%.4f,%.4f,%u,%d,%.3f,v4", pl.lat, pl.lon, (unsigned)pl.radarKm, side, ppk);
+  snprintf(b, sizeof(b), "%.4f,%.4f,%u,%d,%.3f,v5", pl.lat, pl.lon, (unsigned)pl.radarKm, side, ppk);
   uint32_t h = 2166136261u;
   for (const char* c = b; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
   snprintf(out, 9, "%08lx", (unsigned long)h);
@@ -141,6 +141,12 @@ void askResult(bool ok) {
 }
 
 const uint8_t* rgb() { return s_have ? s_rgb : nullptr; }
+
+bool matches(int side, float ppk) { return s_have && side == s_side && fabsf(ppk - s_ppk) < 0.001f; }
+
+void release(int side, float ppk) {
+  if (side == s_side && fabsf(ppk - s_ppk) < 0.001f) drop();
+}
 uint32_t seq() { return s_seq; }
 
 bool uploadBegin(const String& pcId, const String& key, IPAddress from, String& err) {

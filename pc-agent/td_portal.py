@@ -150,7 +150,7 @@ def merge(old_cfg, form):
         cfg["atlassian"] = site
 
     j = form.get("jira") or {}
-    ji = {"enabled": bool(j.get("enabled")), "every_s": _every(j, 60, 120)}
+    ji = {"enabled": bool(j.get("enabled")), "sprint": bool(j.get("sprint")), "every_s": _every(j, 60, 120)}
     cols = []
     for c in (j.get("columns") or [])[:td_work.MAX_COLS + 1]:
         label, jql, color = _text(c, "label", 40), _text(c, "jql", 1000), _text(c, "color", 7)
@@ -237,6 +237,7 @@ def create_app(portal):
     class JiraForm(BaseModel):
         enabled: bool = False
         columns: List[Column] = Field(default_factory=list, max_length=td_work.MAX_COLS)
+        sprint: bool = False
         every_s: Optional[int] = Field(None, ge=1, le=3600)
 
     class ConfluenceForm(BaseModel):

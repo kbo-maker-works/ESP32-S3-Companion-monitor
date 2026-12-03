@@ -305,6 +305,7 @@ bool deckConfigParse(const char* json, size_t len, DeckConfig& out, String* err)
     if (!strcmp(type, "metrics")) continue;
     if (!p.id.length()) p.id = "page" + String(cfg.pages.size() + 1);
     if (!parseWhen(pv["when"], p.when, err, "page '" + p.id + "'")) return false;
+    if (p.when.kind == WHEN_PC_ON || p.when.kind == WHEN_PC_OFF) p.pc = (const char*)(pv["pc"] | "");
     p.autoShow = (p.when.kind != WHEN_ALWAYS || p.printer.length()) && (pv["auto"] | false);
     p.home = pv["home"] | false;
     JsonObjectConst lv = pv["led"].as<JsonObjectConst>();

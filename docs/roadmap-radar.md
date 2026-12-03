@@ -86,6 +86,7 @@ Cómo quedó:
 - **Cómo lo pide el deck:** con `radarmap:<key>:<lat>:<lon>:<side>:<px/km>`, solo cuando su SD no tiene ya ese mapa. La clave depende del sitio, el radio y el disco. El agente lo sube a `POST /api/pc/flights/map`.
 - **Dónde se guarda:** en `/companion/mapas/<key>.jpg`. Tras reiniciar, el radar lo carga de la SD sin pedir nada.
 - **Atribución:** "Esri · OpenStreetMap" en el borde inferior del disco.
+- **El widget también (2026-12-01):** pide el mapa de su tamaño (desde 96 px) y lo pinta igual que la app. Como el widget suelta sus buffers mientras la app está abierta, comparten el módulo `radar_map` sin pisarse. Al reducir mucho (un widget pequeño o un radio grande), el agente da peso a la carretera que cruza cada píxel para que no desaparezca al promediar.
 
 Plan original:
 
@@ -133,7 +134,6 @@ Plan original:
 
 ## Descartado
 
-- El mapa en el widget del radar: el tile es pequeño y el mapa solo metería ruido (decidido el 2026-11-30).
 
 - Barcos (AIS).
 - Audio ATC.
@@ -163,6 +163,7 @@ Plan original:
 - [x] El agente genera el mapa (Esri)
 - [x] Radar pinta el mapa bajo el disco
 - [x] Nuevo mapa al cambiar ciudad o radio
+- [x] Mapa también en el widget
 
 ### 4. Siluetas y etiquetas
 - [x] Disco a toda la altura

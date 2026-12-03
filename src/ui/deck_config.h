@@ -218,6 +218,7 @@ struct PageDef {
   String group;  // adjacent pages with the same group form one column
   String printer;  // built only while this printer is powered, on and reporting
   WhenDef when;
+  String pc;       // "pc": the PC its pc-on / pc-off follows, "" = the active one
   bool autoShow = false;  // "auto": slide here when it appears, back when it goes
   bool home = false;      // "home": the page the deck starts on
   bool shown = true;      // runtime, as for tiles
