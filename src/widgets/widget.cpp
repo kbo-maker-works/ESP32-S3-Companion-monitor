@@ -1346,7 +1346,7 @@ constexpr int MIN_RING = 28;
 // What one ring or row shows.
 struct Entry {
   char name[24];
-  char icon[28];
+  char icon[48];    // "material-symbols:earbud-case-outline-sharp" is 42
   float v;          // NAN = unknown
   bool charge;      // battery: good when high
   bool charging;
@@ -1407,9 +1407,14 @@ const char* deviceIcon(char kind) {
     case 'm': return "mdi:mouse";
     case 't': return "mdi:gesture-tap";
     case 'h': return "mdi:headphones";
+    case 'H': return "mdi:headset";  // with a mic (the Corsair Void)
     // MDI has no earbuds case and its earbuds read as the buds themselves: the
-    // case shape from the Reicon pack when it is installed on the card.
-    case 'c': return iconCodepoint("reicon:earbuds-case-filled") ? "reicon:earbuds-case-filled" : "mdi:earbuds";
+    // case shape from Google's Material Symbols (or Reicon) when that pack is
+    // installed on the card.
+    case 'c':
+      for (const char* n : {"material-symbols:earbud-case-outline-sharp", "reicon:earbuds-case-filled"})
+        if (iconCodepoint(n)) return n;
+      return "mdi:earbuds";
     case 'g': return "mdi:gamepad-variant";
     case 's': return "mdi:speaker";
     case 'p': return "mdi:cellphone";
