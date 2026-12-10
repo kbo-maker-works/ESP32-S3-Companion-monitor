@@ -51,7 +51,7 @@ static inline float pcHistoryAt(const SlotHistory& h, uint8_t i) {
 
 // A battery the PC reports ("batt"): its own and its wireless accessories'
 // (pc-agent/td_batteries.py). kind: 'l' computer, 'k' keyboard, 'm' mouse,
-// 't' trackpad, 'h' headphones, 'c' case, 'g' game controller, 's' speaker,
+// 't' trackpad, 'h' headphones, 'H' headset with a mic, 'c' case, 'g' game controller, 's' speaker,
 // 'p' phone, 'w' watch, 0 other.
 constexpr int PC_MAX_BATTERIES = 6;
 struct PcBattery {

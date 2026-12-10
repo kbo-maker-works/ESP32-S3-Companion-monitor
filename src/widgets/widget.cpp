@@ -1346,7 +1346,7 @@ constexpr int MIN_RING = 28;
 // What one ring or row shows.
 struct Entry {
   char name[24];
-  char icon[28];
+  char icon[48];    // "material-symbols:earbud-case-outline-sharp" is 42
   float v;          // NAN = unknown
   bool charge;      // battery: good when high
   bool charging;
@@ -1406,9 +1406,10 @@ const char* deviceIcon(char kind) {
     case 'k': return "mdi:keyboard";
     case 'm': return "mdi:mouse";
     case 't': return "mdi:gesture-tap";
-    // Swapped on purpose: the buds show the case shape (Reicon pack when it is
-    // installed on the card, else MDI earbuds) and the case the headphones.
+    // Headphones macOS reports are the AirPods: the buds (Reicon pack when it is
+    // installed on the card, else MDI earbuds); their case the headphones.
     case 'h': return iconCodepoint("reicon:earbuds-case-filled") ? "reicon:earbuds-case-filled" : "mdi:earbuds";
+    case 'H': return "mdi:headset";  // with a mic (the Corsair Void)
     case 'c': return "mdi:headphones";
     case 'g': return "mdi:gamepad-variant";
     case 's': return "mdi:speaker";

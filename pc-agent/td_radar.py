@@ -449,8 +449,11 @@ class Cards:
             ac = self.aircraft(hexid)
         except (urllib.error.URLError, OSError, ValueError) as e:
             print("radar: adsbdb aircraft %s: %s" % (hexid, e), flush=True)
+        # A callsign that is a registration ("T.21-06", Spanish Air Force) has no
+        # route or airline to look up
+        flight = call if call.isalnum() else ""
         try:
-            rt = self.route(call)
+            rt = self.route(flight) if flight else None
         except (urllib.error.URLError, OSError, ValueError) as e:
             rt = None
             print("radar: adsbdb callsign %s: %s" % (call, e), flush=True)
@@ -467,7 +470,7 @@ class Cards:
             for k, key in (("from", "origin"), ("to", "destination")):
                 a = rt.get(key) or {}
                 out[k] = [clip(a.get("iata_code") or a.get("icao_code"), MAX_CODE), clip(a.get("municipality"), MAX_CITY)]
-        if not out["airline"]:  # no route (military, private): the operator by the callsign's prefix
+        if not out["airline"] and flight:  # no route (military, private): the operator by the callsign's prefix
             try:
                 al = self.airline(call)
                 out["airline"] = clip((al or {}).get("name"), MAX_AIRLINE)
@@ -503,7 +506,7 @@ class Radar:
         hexid, call, have = parts[0].lower(), parts[1].strip().upper(), parts[2] == "1"
         reg = parts[3].strip().upper() if len(parts) == 4 else ""
         if len(hexid) != 6 or any(c not in "0123456789abcdef" for c in hexid) or len(call) > 9 \
-                or any(not c.isalnum() for c in call) or len(reg) > 8 or any(not (c.isalnum() or c in ".-") for c in reg):
+                or any(not (c.isalnum() or c in ".-") for c in call) or len(reg) > 8 or any(not (c.isalnum() or c in ".-") for c in reg):
             return False, "bad flight request"
         with self.lock:
             if self.card_busy >= 2:

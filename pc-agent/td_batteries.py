@@ -34,7 +34,7 @@ its last value).
 
 In pcstate as "batt": [[name, kind, percent, charging], ...], up to MAX, this
 computer first. kind: l computer, k keyboard, m mouse, t trackpad, h
-headphones or headset, c a case, g game controller, s speaker, p phone,
+headphones, H headset with a mic, c a case, g game controller, s speaker, p phone,
 w watch, "" other.
 """
 import ctypes
@@ -175,7 +175,7 @@ class _CorsairVoid:
             if last and last[1] == cable:  # same side of the cable: one way only
                 pct = max(pct, last[0]) if cable else min(pct, last[0])
             self.shown[path] = [pct, cable]
-            out.append([name, "h", pct, cable])
+            out.append([name, "H", pct, cable])
         return out
 
 
